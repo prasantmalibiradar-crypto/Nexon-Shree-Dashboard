@@ -73,3 +73,49 @@ Answers only from collected data, in four groups: **Confirmed faults** (stored c
 ```
 for t in tests/*.mjs; do node $t; done   # db.test.mjs needs fake-indexeddb
 ```
+
+## Kids mode (Nexy the Car Buddy)
+
+A **Kids mode / Grown-up mode** button sits at the top right. Kids mode is a second view of the **same live readings**. It does not keep its own data and never makes up a value. Grown-up mode is the full app, unchanged.
+
+- **Cards:** Zoom meter (speed), Engine heartbeat (RPM), Engine temperature (coolant), Energy power (PID 42 voltage, or the adapter's own reading if 42 is missing), Work meter and Go pedal (load and pedal), Fuel drank this trip, Trip adventure, Driving stars, Car worries and Fun facts.
+- **Each card shows:**
+  - the real number and unit;
+  - a badge: *Measured*, *Estimate* or *Not on this car*;
+  - a status written as a word, with a shape beside it (circle good, triangle take care, diamond grown-up check), so colour is never the only signal;
+  - a **Why?** button;
+  - **Last updated** time. After 10 s without a fresh reading the card fades and says *Old reading*.
+- **Estimates:** fuel used, trip distance and stars are all estimates. The car does not report its fuel level, so there is no tank picture.
+- **Car worries:** only a *pending* code or the warning light makes Nexy worried. Old stored codes (such as P1101) stay in Grown-up mode > Health. The child sees only "Nexy wants a grown-up to check something".
+- **Nexy's moods:** offline (adapter not connected), worried, warm (coolant at or above the hot limit), sleepy (low voltage), waking up, excited (4+ stars after 1 km) and happy.
+- **Parent PIN:** on by default. Entering Kids mode the first time asks for a 4-digit PIN, and leaving Kids mode needs it. If the PIN is forgotten, the odometer value saved in Settings also works. You can turn the PIN off in Settings > Kids mode.
+- **Kids settings** (saved on the phone only):
+  - child's name
+  - age group (9 to 12 also shows the real sensor names)
+  - mascot name
+  - a soft chime when a star is earned, played only when the car is stopped (off by default)
+- **Motion:** Nexy bobs slowly. Motion stops when the phone asks for reduced motion and when the app is in the background.
+
+### Kids limits (js/config.js, `KID_LIMITS`)
+
+These numbers are for this car (2018 Nexon 1.5 diesel with this adapter). They are not universal.
+
+| Limit | Value | Source |
+|---|---|---|
+| Coolant cold / warm / hot | 60 / 100 / 108 °C | Assumed from common diesel ranges. Tata's own limit is unknown. This car read 84 °C warm. |
+| RPM calm / busy | 2200 / 3500 | Idle measured at 799 rpm. 3500 is the app's high-rpm rule. |
+| Voltage, engine running | 13.2 to 14.8 V | 14.2 V measured at idle on 20 Dec |
+| Voltage, engine off | below 12.2 V is sleepy | Assumed from a healthy 12 V lead-acid battery |
+| Speed | under 30 km/h is slow; the Settings overspeed value (100) is too fast | Owner setting |
+| Work words | light < 35 %, heavy ≥ 70 % | Display choice |
+| Old reading | after 10 s | Display choice |
+
+To change a limit, edit `KID_LIMITS`. Don't put numbers in the mascot code. The unit tests (`tests/kids.test.mjs`) check that a different limit changes the mood.
+
+### Adding a Kids card
+
+1. In `js/kids.js`, `buildKids()`, push a card: `{ id, title, icon, value, unit, badge: 'measured'|'estimate'|'na'|'none', level: 'ok'|'attn'|'warn'|'info'|'none', status, bar, why, ts, state }`. Read the value with `get('<PID>')`, and use `naCard()` when `sup('<PID>')` is false.
+2. Add an icon to `ICONS` if needed, and a technical name to `TECH` in `js/app.js` (shown for ages 9 to 12).
+3. Add a test in `tests/kids.test.mjs`.
+
+The screen picks up the new card on its own.

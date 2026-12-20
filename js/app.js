@@ -10,6 +10,8 @@ import { readHealth, explain, diffCodes } from './health.js';
 import { TripTracker, learnGears, gearFor, calibrate, FUEL_MODEL } from './analytics.js';
 import { analyze, answer, askCloud, QUICK, TOPICS } from './assistant.js';
 import { buildReport, reportCsv, shift, KINDS as REPORT_KINDS } from './reports.js';
+import { buildKids, mascotSvg, ICONS, shapeSvg, FUN_FACTS, LEVELS } from './kids.js';
+import { DEFAULT_SETTINGS } from './config.js';
 
 // ---------- Trips and fuel (Phase 7/8) ----------
 let tracker = null;
@@ -403,9 +405,174 @@ poller.on((e) => {
   if (e.type === 'stopped') { updateLiveHeader(); return; }
   if ((location.hash.slice(1) || 'live') === 'live') updateTiles();
 });
-setInterval(() => { if ((location.hash.slice(1) || 'live') === 'live') { updateTiles(); updateLiveHeader(); } }, 1000);
+setInterval(() => { if (kidsMode() && !gateStep) { if (!document.hidden) updateKids(); return; } if ((location.hash.slice(1) || 'live') === 'live') { updateTiles(); updateLiveHeader(); } }, 1000);
+
+// ---------- Kids mode (Nexy the Car Buddy) ----------
+// Same live readings as the grown-up screen (poller.latest, tracker, health); only the words
+// and pictures change. Limits live in config.js (KID_LIMITS).
+const kidsCfg = () => ({ ...DEFAULT_SETTINGS.kids, ...(settings.kids || {}) });
+const kidsMode = () => kidsCfg().mode === 'child';
+let gateMsg = '', gateStep = null;   // null | 'setpin' | 'enter'
+let factIdx = Math.floor(Math.random() * FUN_FACTS.length), factTs = 0, lastStars = null;
+const BADGE_TEXT = { measured: ['Measured', 'measured'], estimate: ['Estimate', 'calculated'], na: ['Not on this car', 'unsupported_vehicle'], none: ['', ''] };
+const TECH = { speed: 'Vehicle speed', rpm: 'Engine RPM', temp: 'Coolant temperature', volt: 'Battery voltage', work: 'Engine load and pedal', fuel: 'Fuel used (model)', trip: 'Trip distance', stars: 'Eco score', worry: 'Fault codes (pending, warning light)' };
+const hhmm = (ts) => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+function kidsInput() {
+  const st = reconnecting ? 'reconnecting' : elm.state === 'disconnected' && liveMsg ? 'error' : elm.state;
+  const k = kidsCfg();
+  return {
+    latest: poller.latest, now: Date.now(), conn: st, supported: supported(),
+    trip: tracker ? tracker.summary() : null, health, overspeedKmh: settings.overspeedKmh || 100, mascotName: k.mascotName || 'Nexy',
+  };
+}
+
+function kidCardHtml(c) {
+  return `<section class="kcard lvl-${c.level}" id="k-${c.id}" aria-labelledby="kt-${c.id}">
+    <div class="khead"><svg class="kicon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[c.icon] || ''}</svg>
+      <h3 id="kt-${c.id}">${esc(c.title)}</h3><span class="kbadge"></span></div>
+    <p class="ktech hint"></p>
+    <p class="kval" aria-live="off"><b class="kn">—</b> <span class="ku"></span></p>
+    ${c.id === 'work' ? `<div class="kmeter" role="meter" aria-label="Work meter" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+      <p class="ksub"><b>Go pedal</b> <span class="kpd">—</span></p><div class="kmeter kpdbar" role="meter" aria-label="Go pedal" aria-valuemin="0" aria-valuemax="100"><i></i></div>`
+      : c.bar !== undefined && ['speed', 'rpm', 'temp', 'volt'].includes(c.id) ? `<div class="kmeter" role="meter" aria-label="${esc(c.title)}" aria-valuemin="0" aria-valuemax="100"><i></i></div>` : ''}
+    ${c.id === 'trip' || c.id === 'stars' ? '<p class="kstars" aria-hidden="true"></p>' : ''}
+    ${c.id === 'stars' ? '<ul class="kbadges"></ul><p class="hint">This is not a safety rating.</p>' : ''}
+    <p class="kstatus"><span class="kshape"></span> <span class="kword"></span></p>
+    <details class="kwhy"><summary>Why?</summary><p></p></details>
+    <p class="kupd hint"></p>
+  </section>`;
+}
+
+function updateKids() {
+  const root = document.getElementById('kids');
+  if (!root) return;
+  const k = kidsCfg();
+  const d = buildKids(kidsInput());
+  const set = (el, prop, val) => { if (el && el[prop] !== val) el[prop] = val; };
+  const hello = document.getElementById('khello');
+  if (hello && hello.dataset.face !== d.face) { hello.querySelector('.nexywrap').innerHTML = mascotSvg(d.face, `${k.mascotName || 'Nexy'} the car looks ${d.mood}`); hello.dataset.face = d.face; }
+  set(document.getElementById('kline'), 'textContent', d.line);
+  set(document.getElementById('ktime'), 'textContent', new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+  const cb = document.getElementById('kconn');
+  if (cb) { set(cb, 'textContent', d.conn.label); cb.className = 'kpill lvl-' + d.conn.kind; }
+  for (const c of d.cards) {
+    const el = document.getElementById('k-' + c.id);
+    if (!el) continue;
+    el.className = `kcard lvl-${c.level} st-${c.state}`;
+    set(el.querySelector('.kn'), 'textContent', c.value == null ? (c.badge === 'na' ? '—' : c.id === 'worry' ? '' : '—') : c.value.toLocaleString('en-IN'));
+    set(el.querySelector('.ku'), 'textContent', c.value == null ? '' : c.unit);
+    const [bt, bc] = BADGE_TEXT[c.badge] || ['', ''];
+    const showB = bt && !(c.badge === 'measured' && c.value == null && c.id !== 'worry');
+    const b = el.querySelector('.kbadge'); set(b, 'textContent', bt); b.className = 'kbadge tag ' + bc; b.hidden = !showB;
+    set(el.querySelector('.ktech'), 'textContent', k.ageGroup === '9-12' ? TECH[c.id] || '' : '');
+    set(el.querySelector('.kshape'), 'innerHTML', shapeSvg(c.level));
+    set(el.querySelector('.kword'), 'textContent', c.status);
+    set(el.querySelector('.kwhy p'), 'textContent', c.why);
+    set(el.querySelector('.kupd'), 'textContent', c.ts ? `${c.state === 'stale' ? 'Old reading · ' : ''}Last updated ${hhmm(c.ts)}` : c.badge === 'na' ? '' : 'No reading yet');
+    const m = el.querySelector('.kmeter:not(.kpdbar)');
+    if (m) { m.querySelector('i').style.width = (c.bar ?? 0) + '%'; m.setAttribute('aria-valuenow', Math.round(c.bar ?? 0)); m.setAttribute('aria-valuetext', c.value == null ? 'No reading' : `${c.value} ${c.unit}, ${c.status}`); }
+    if (c.extra) {
+      set(el.querySelector('.kpd'), 'textContent', c.extra.value == null ? 'No reading' : `${c.extra.value} %`);
+      const pb = el.querySelector('.kpdbar'); pb.querySelector('i').style.width = (c.extra.bar ?? 0) + '%'; pb.setAttribute('aria-valuenow', Math.round(c.extra.bar ?? 0));
+    }
+    const ks = el.querySelector('.kstars');
+    if (ks) { const n = c.stars ?? (c.id === 'stars' ? c.value : null); ks.textContent = n == null ? '' : '★'.repeat(n) + '☆'.repeat(5 - n); ks.setAttribute('aria-label', n == null ? '' : `${n} of 5 stars`); }
+    const kb = el.querySelector('.kbadges');
+    if (kb) set(kb, 'innerHTML', c.badges.map((x) => `<li class="${x.won ? 'won' : ''}">${x.won ? '★' : '☆'} ${esc(x.label)}<span class="sr">${x.won ? ' earned' : ' try again next trip'}</span></li>`).join(''));
+    if (c.id === 'stars' && c.value != null) {
+      const speed = poller.latest['0D'];
+      if (lastStars != null && c.value > lastStars && k.sound && (!speed?.ok || speed.value < 1)) chime();
+      lastStars = c.value;
+    }
+  }
+  if (Date.now() - factTs > 20000) { factTs = Date.now(); factIdx = (factIdx + 1) % FUN_FACTS.length; set(document.getElementById('kfact'), 'textContent', FUN_FACTS[factIdx]); }
+}
+
+// One soft two-note chime, only when sound is on and the car is not moving. Never an alarm.
+let actx = null;
+function chime() {
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    [523, 659].forEach((f, i) => {
+      const o = actx.createOscillator(), g = actx.createGain(), t0 = actx.currentTime + i * 0.18;
+      o.type = 'sine'; o.frequency.value = f; g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(0.08, t0 + 0.03); g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.35);
+      o.connect(g).connect(actx.destination); o.start(t0); o.stop(t0 + 0.4);
+    });
+  } catch { /* no sound is fine */ }
+}
+
+function gateView() {
+  const set = gateStep === 'setpin';
+  return `<form class="card kgate" id="gateform">
+    <h2>${set ? 'Set a parent PIN' : 'Grown-ups only'}</h2>
+    <p>${set ? 'Choose 4 digits. They are needed to leave Kids mode, so a child can’t open fault codes, raw data or settings.' : 'Enter the parent PIN to open Grown-up mode.'}</p>
+    <label for="pin1">${set ? 'New PIN' : 'PIN'}</label>
+    <input id="pin1" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required>
+    ${set ? '<label for="pin2">Same PIN again</label><input id="pin2" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required>' : ''}
+    <div class="btns"><button class="primary" type="submit">${set ? 'Save PIN and open Kids mode' : 'Open Grown-up mode'}</button><button type="button" id="b-gatecancel">Cancel</button></div>
+    ${set ? '' : '<details><summary>Forgot the PIN?</summary><p>Type the odometer reading saved in Settings (in km) instead of the PIN.</p><input id="pinodo" type="number" inputmode="numeric" aria-label="Odometer in km"></details>'}
+    <p class="saved" role="status">${esc(gateMsg)}</p>
+  </form>`;
+}
+
+function kidsPrefs() {
+  const k = kidsCfg();
+  return `<form class="card" id="kform">
+    <h3>Kids mode</h3>
+    <p class="hint">Saved only on this phone. Kids mode shows the same real readings in simple words. Its limits for this car are listed in js/config.js (KID_LIMITS).</p>
+    <label for="kname">Child’s name <span class="hint">optional</span></label>
+    <input id="kname" maxlength="20" value="${esc(k.childName)}" autocomplete="off">
+    <label for="kage">Age group</label>
+    <select id="kage"><option value="6-8" ${k.ageGroup === '6-8' ? 'selected' : ''}>6 to 8 (simplest words)</option><option value="9-12" ${k.ageGroup === '9-12' ? 'selected' : ''}>9 to 12 (also shows the real sensor names)</option></select>
+    <label for="kmascot">Mascot name</label>
+    <input id="kmascot" maxlength="16" value="${esc(k.mascotName || 'Nexy')}" autocomplete="off">
+    <div class="check"><input id="ksound" type="checkbox" ${k.sound ? 'checked' : ''}><label for="ksound" style="margin:0">Soft chime when a star is earned (only when the car is stopped)</label></div>
+    <div class="check"><input id="kgate" type="checkbox" ${k.gate ? 'checked' : ''}><label for="kgate" style="margin:0">Ask for the parent PIN to leave Kids mode</label></div>
+    <label for="kpin">${/^\d{4}$/.test(k.pin || '') ? 'Change parent PIN' : 'Parent PIN'} <span class="hint">4 digits${/^\d{4}$/.test(k.pin || '') ? ', leave empty to keep it' : ''}</span></label>
+    <input id="kpin" type="password" inputmode="numeric" maxlength="4" autocomplete="off">
+    <button class="primary" type="submit">Save</button>
+    <div class="saved" id="ksaved" role="status"></div>
+  </form>`;
+}
+
+function setMode(mode) {
+  settings = { ...settings, kids: { ...kidsCfg(), mode } };
+  saveSettings(settings); gateStep = null; gateMsg = '';
+  if (mode === 'grownup' && location.hash === '#kids') location.hash = '#live';
+  render(); window.scrollTo(0, 0);
+}
+
+document.getElementById('modebtn')?.addEventListener('click', () => {
+  const k = kidsCfg();
+  if (gateStep) { gateStep = null; render(); return; }
+  if (!kidsMode()) { if (k.gate && !/^\d{4}$/.test(k.pin || '')) { gateStep = 'setpin'; gateMsg = ''; render(); return; } setMode('child'); return; }
+  if (k.gate && /^\d{4}$/.test(k.pin || '')) { gateStep = 'enter'; gateMsg = ''; render(); return; }
+  setMode('grownup');
+});
+
+document.addEventListener('visibilitychange', () => document.body.classList.toggle('paused', document.hidden));
 
 const views = {
+  kids() {
+    const k = kidsCfg();
+    const d = buildKids(kidsInput());
+    return `<div id="kids">
+      <section class="kcard khello" id="khello" data-face="" aria-label="Hello">
+        <div class="nexywrap"></div>
+        <div class="khi">
+          <h2>Hello${k.childName ? ', ' + esc(k.childName) : ', driver'}!</h2>
+          <p class="kline" id="kline" aria-live="polite"></p>
+          <p class="krow"><span class="kpill" id="kconn">Offline</span><span class="kpill lvl-info">Read-only mode</span><span class="ktime" id="ktime"></span></p>
+          <p class="hint">Read-only means this screen can only look. It cannot change the car.</p>
+        </div>
+      </section>
+      <div class="kgrid">${d.cards.map(kidCardHtml).join('')}</div>
+      <section class="kcard kfact" aria-labelledby="kft"><h3 id="kft">Fun fact</h3><p class="hint">Not a reading from your car</p><p id="kfact">${esc(FUN_FACTS[factIdx])}</p></section>
+    </div>`;
+  },
+
   live() {
     return `
       ${pucBanner()}
@@ -812,6 +979,7 @@ const views = {
         <div class="saved" id="saved" role="status"></div>
       </form>
       ${dataCard()}
+      ${kidsPrefs()}
       <form class="card" id="aiform">
         <h3>Cloud AI (optional)</h3>
         <p>Off by default. When on, each question in Ask also goes to Claude (Anthropic) with your own API key. The rule-based answer always shows too.</p>
@@ -929,6 +1097,14 @@ function render() {
   if (v === 'expect') v = 'profile';
   const tabV = v === 'reports' ? 'trips' : ['help', 'connect', 'safety'].includes(v) ? 'profile' : v;
   if (!views[v]) v = 'live';
+  const kid = kidsMode();
+  document.body.classList.toggle('kidsmode', kid);
+  const mb = document.getElementById('modebtn');
+  if (mb) mb.textContent = gateStep ? 'Cancel' : kid ? 'Grown-up mode' : 'Kids mode';
+  const warn = document.getElementById('warn');
+  if (warn) warn.textContent = kid ? 'Ask a grown-up before using this screen in a moving car.' : "Don't use this while driving. Set it up when parked, or let a passenger do it.";
+  if (gateStep) { view.innerHTML = gateView(); document.getElementById('pin1')?.focus(); return; }
+  if (kid) { factTs = Date.now(); view.innerHTML = views.kids(); updateKids(); return; }
   view.innerHTML = v === 'profile'
     ? views.profile() + `<div class="btns"><a class="btn" href="#connect">Adapter test</a><a class="btn" href="#safety">Safety guard</a><a class="btn" href="#help">Troubleshooting</a></div>` + views.expect()
     : views[v]();
@@ -980,6 +1156,7 @@ view.addEventListener('click', (e) => {
   if (id === 'b-test') { poller.stop('adapter test'); wantLive = false; return doTest(); }
   if (id === 'b-live') return goLive();
   if (id === 'b-health') return doHealth();
+  if (id === 'b-gatecancel') { gateStep = null; gateMsg = ''; render(); return; }
   const aq = e.target.closest('[data-q]');
   if (aq) return ask(aq.dataset.q);
   const tr = e.target.closest('[data-trip]');
@@ -1061,6 +1238,27 @@ view.addEventListener('submit', (e) => {
     return;
   }
   if (e.target.id === 'tform') { showCheck(document.getElementById('tcmd').value); return; }
+  if (e.target.id === 'gateform') {
+    const p1 = document.getElementById('pin1').value.trim();
+    if (gateStep === 'setpin') {
+      if (!/^\d{4}$/.test(p1)) { gateMsg = 'Use exactly 4 digits.'; render(); return; }
+      if (p1 !== document.getElementById('pin2').value.trim()) { gateMsg = 'The two PINs are different. Try again.'; render(); return; }
+      settings = { ...settings, kids: { ...kidsCfg(), pin: p1 } }; setMode('child'); return;
+    }
+    const odo = parseFloat(document.getElementById('pinodo')?.value);
+    if (p1 === kidsCfg().pin || (Number.isFinite(odo) && settings.odometerKm && Math.round(odo) === Math.round(settings.odometerKm))) { setMode('grownup'); return; }
+    gateMsg = 'That is not the PIN.'; render(); return;
+  }
+  if (e.target.id === 'kform') {
+    const g = (id) => document.getElementById(id);
+    const gate = g('kgate').checked;
+    const newPin = g('kpin').value.trim();
+    if (newPin && !/^\d{4}$/.test(newPin)) { g('ksaved').textContent = 'The PIN must be exactly 4 digits.'; return; }
+    settings = { ...settings, kids: { ...kidsCfg(), childName: g('kname').value.trim().slice(0, 20), ageGroup: g('kage').value, mascotName: g('kmascot').value.trim().slice(0, 16) || 'Nexy', sound: g('ksound').checked, gate, pin: newPin || kidsCfg().pin } };
+    g('ksaved').textContent = saveSettings(settings) ? 'Saved on this phone.' : "Couldn't save here.";
+    g('kpin').value = '';
+    return;
+  }
   if (e.target.id === 'sform') {
     const num = (id) => { const x = parseFloat(document.getElementById(id).value); return Number.isFinite(x) ? x : null; };
     settings = {

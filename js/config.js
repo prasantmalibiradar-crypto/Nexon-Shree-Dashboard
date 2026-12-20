@@ -18,6 +18,30 @@ export const DEFAULT_SETTINGS = {
   fuelFactor: 1,             // learned from full-tank fill-ups
   cloudAi: { enabled: false, apiKey: '' },
   pucValidUntil: '2026-01-27', // from the PUC certificate photo (20 Dec 2026); edit in Settings
+  kids: { mode: 'grownup', childName: '', ageGroup: '6-8', mascotName: 'Nexy', sound: false, gate: true, pin: '' },
+};
+
+// Kids mode limits for THIS car (2018 Nexon 1.5 Revotorq diesel, Vgate adapter).
+// They decide Nexy's mood and each card's colour. They are not universal: another car,
+// engine or adapter needs its own numbers. Sources are noted; 'assumed' means a
+// common diesel range, not a Tata figure. Change them here, never in the mascot code.
+export const KID_LIMITS = {
+  // Coolant °C. Owner saw 84 °C warm (freeze frame). Diesel thermostats open ~80–90 °C.
+  coolant: { cold: 60, warm: 100, hot: 108 },          // assumed: Tata's own limit unknown
+  // Engine speed rpm. Idle ~800 (measured 20 Dec). 3500 = the app's high-rpm rule.
+  rpm: { calm: 2200, busy: 3500 },
+  // Voltage V, from PID 42 (ECU) or the adapter's ATRV if 42 is missing.
+  voltRunning: { low: 13.2, high: 14.8 },              // measured 14.2 V at idle (20 Dec)
+  voltEngineOff: { low: 12.2 },                        // assumed: healthy 12 V lead-acid at rest
+  engineOnRpm: 400,                                    // above this the engine counts as running
+  // Speed km/h. 'fast' uses Settings > Overspeed warning (default 100).
+  speed: { slow: 30 },
+  // Engine load / pedal %, for the work words.
+  work: { light: 35, heavy: 70 },
+  // Stars from the trip eco score (0–100): stars = round(score / 20).
+  excitedStars: 4,                                     // Nexy cheers from 4 stars and 1 km
+  // A card goes "old" (faded, with its time) after this long without a fresh reading.
+  staleAfterMs: 10000,
 };
 
 // Adapter. The BLE name was seen on the phone; the GATT UUIDs are candidates only.
