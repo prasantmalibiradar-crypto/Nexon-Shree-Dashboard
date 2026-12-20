@@ -5,6 +5,14 @@ import { Elm, Log, bluetoothSupport } from './ble.js';
 import { runAdapterTest } from './adaptertest.js';
 import { Poller, initForCar } from './poller.js';
 import { SUPPORTED_PIDS_MEASURED } from './profile.js';
+import { Store, telemetryCsv, toCsv } from './db.js';
+
+// ---------- Storage (Phase 6) ----------
+const store = new Store();
+let storageOk = false;
+let session = null;
+let dataInfo = null;   // counts + recent sessions for the Settings screen
+let delArmed = false;
 
 const log = new Log();
 const elm = new Elm(log);
@@ -33,6 +41,7 @@ elm.onState = (st) => {
   if (v === 'live') updateLiveHeader();
 };
 log.on((e) => {
+  if (storageOk && e.kind !== 'tx' && e.kind !== 'rx') store.put('logs', { ts: e.ts, kind: e.kind, text: e.text }).catch(() => {});
   const box = document.getElementById('logbox');
   if (box) { box.textContent += `${new Date(e.ts).toLocaleTimeString()} [${e.kind}] ${e.text}\n`; box.scrollTop = box.scrollHeight; }
 });
@@ -104,7 +113,8 @@ function updateTiles() {
     el.querySelector('.n').textContent = t.fmt(v);
     const u = typeof t.unit === 'function' ? t.unit() : t.unit;
     el.querySelector('.u').textContent = u;
-    el.querySelector('.s').textContent = state === 'stale' ? 'Stale' : state === 'none' ? '' : '';
+    const src = t.key === 'BOOST' ? poller.latest['0B'] : poller.latest[t.key];
+    el.querySelector('.s').textContent = state === 'stale' ? (src?.fromStorage ? 'Last saved ' + new Date(src.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Stale') : '';
     const tone = v != null && t.tone ? t.tone(v) : '';
     el.dataset.tone = tone;
     const bar = el.querySelector('.bar i');
@@ -143,8 +153,24 @@ async function goLive() {
   }
 }
 
+async function beginSession() {
+  if (!storageOk) return;
+  if (session) await endSession();
+  session = { id: 'S' + Date.now(), start: Date.now(), end: Date.now(), samples: 0, odometerKm: settings.odometerKm, protocol: report?.protocol || '' };
+  await store.put('sessions', session).catch(() => {});
+}
+async function endSession() {
+  if (!storageOk || !session) return;
+  const s = session; session = null;
+  await store.flush().catch(() => {});
+  await store.put('sessions', s).catch(() => {});
+}
+setInterval(() => { if (storageOk && session) store.put('sessions', session).catch(() => {}); }, 15000);
+addEventListener('visibilitychange', () => { if (document.hidden && storageOk) { store.flush().catch(() => {}); if (session) store.put('sessions', session).catch(() => {}); } });
+
 async function startPolling() {
   await initForCar(elm, log);
+  await beginSession();
   poller.setSupported(supported());
   updateLiveHeader();
   poller.start().then(() => updateLiveHeader());
@@ -166,12 +192,18 @@ async function autoReconnect() {
 function stopLive() {
   wantLive = false;
   poller.stop();
+  endSession();
   elm.disconnect();
   updateLiveHeader();
 }
 
 poller.on((e) => {
-  if (e.type === 'stopped') { updateLiveHeader(); return; }
+  if (e.type === 'reading' && storageOk && session) {
+    const r = e.rec;
+    store.addReading({ pid: r.pid, name: r.name || '', raw: r.raw, value: r.ok ? r.value : null, unit: r.unit || '', ts: r.ts, type: r.type, confidence: r.confidence, ok: !!r.ok, error: r.error || '', session: session.id });
+    session.samples++; session.end = r.ts;
+  }
+  if (e.type === 'stopped') { endSession(); updateLiveHeader(); return; }
   if ((location.hash.slice(1) || 'live') === 'live') updateTiles();
 });
 setInterval(() => { if ((location.hash.slice(1) || 'live') === 'live') { updateTiles(); updateLiveHeader(); } }, 1000);
@@ -341,6 +373,7 @@ const views = {
         <button class="primary" type="submit">Save</button>
         <div class="saved" id="saved" role="status"></div>
       </form>
+      ${dataCard()}
       <div class="card">
         <h3>Adapter</h3>
         <p>Pair with <b>${esc(ADAPTER.bleName)}</b> from inside the app (Phase 3). Don't pair it in Android's Bluetooth settings, and close Car Scanner first.</p>
@@ -348,6 +381,58 @@ const views = {
       </div>`;
   },
 };
+
+function dataCard() {
+  if (!storageOk) return '<div class="card alert"><h3>Storage</h3><p>On-phone storage is not available in this browser, so nothing is saved.</p></div>';
+  const d = dataInfo;
+  if (!d) { refreshData(); return '<div class="card"><h3>Saved data</h3><p class="hint">Loading…</p></div>'; }
+  const dur = (s) => { const m = Math.round((s.end - s.start) / 60000); return m < 60 ? `${m} min` : `${(m / 60).toFixed(1)} h`; };
+  return `
+    <div class="card">
+      <h3>Saved data (on this phone)</h3>
+      <p>${d.counts.telemetry.toLocaleString()} readings · ${d.counts.sessions} sessions · ${d.counts.fillups} fill-ups · ${d.counts.logs} log lines</p>
+      ${d.sessions.length ? `<table class="raw"><thead><tr><th>Session</th><th>Length</th><th>Readings</th></tr></thead><tbody>
+        ${d.sessions.map((s) => `<tr><td>${esc(new Date(s.start).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }))}</td><td>${dur(s)}</td><td>${s.samples}</td></tr>`).join('')}
+      </tbody></table>` : '<p class="hint">No sessions yet. Go live to start one.</p>'}
+      <div class="btns">
+        <button id="b-csv">Readings CSV</button>
+        <button id="b-backup">Backup file</button>
+        <button id="b-restore">Restore backup</button>
+        <button id="b-del">${delArmed ? 'Tap again to delete readings' : 'Delete readings'}</button>
+      </div>
+      <input type="file" id="f-restore" accept=".json,application/json" hidden>
+      <div class="saved" id="datamsg" role="status"></div>
+    </div>
+    <form class="card" id="fform">
+      <h3>Add a fill-up</h3>
+      <p class="hint">Fill to the brim (auto cut-off) for the best fuel estimates. Saved on this phone.</p>
+      <label for="fl">Litres</label><input id="fl" type="number" inputmode="decimal" step="0.01" min="0.1" required>
+      <label for="fr">Amount (₹)</label><input id="fr" type="number" inputmode="decimal" step="0.01" min="0">
+      <label for="fo">Odometer (km)</label><input id="fo" type="number" inputmode="numeric" step="1" min="0" value="${esc(settings.odometerKm ?? '')}" required>
+      <div class="check"><input id="ff" type="checkbox" checked><label for="ff" style="margin:0">Full tank</label></div>
+      <button class="primary" type="submit">Save fill-up</button>
+      ${d.fillups.length ? `<table class="raw" style="margin-top:10px"><thead><tr><th>Date</th><th>L</th><th>₹</th><th>km</th></tr></thead><tbody>
+        ${d.fillups.map((f) => `<tr><td>${esc(new Date(f.ts).toLocaleDateString())}</td><td>${esc(f.litres)}</td><td>${esc(f.rupees ?? '')}</td><td>${esc(f.odometerKm)}${f.full ? '' : ' (part)'}</td></tr>`).join('')}
+      </tbody></table>` : ''}
+    </form>`;
+}
+
+async function refreshData() {
+  if (!storageOk) return;
+  const counts = {};
+  for (const s of ['telemetry', 'sessions', 'fillups', 'logs']) counts[s] = await store.count(s);
+  dataInfo = { counts, sessions: await store.recent('sessions', 8), fillups: await store.recent('fillups', 8, 'ts') };
+  if (location.hash === '#prefs') render();
+}
+
+function download(name, text, type = 'text/plain') {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+const stamp = () => new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+const dataMsg = (t) => { const el = document.getElementById('datamsg'); if (el) el.textContent = t; };
 
 function render() {
   let v = location.hash.slice(1);
@@ -387,6 +472,7 @@ async function doTest() {
     report = await runAdapterTest(elm, (s) => { steps.push(s); render(); });
     report.adapterUuids = elm.uuids;
     saveLast(report);
+    if (storageOk) store.put('pidInventory', { key: 'current', ts: Date.now(), supported: report.supportedPids, protocol: report.protocol, adapter: report.adapter, uuids: report.adapterUuids, report }).catch(() => {});
     log.add('info', report.passed ? 'Adapter test PASSED' : `Adapter test stopped: ${report.stopReason || 'some checks failed'}`);
   } catch (e) {
     log.add('error', e.message);
@@ -400,6 +486,21 @@ view.addEventListener('click', (e) => {
   if (id === 'b-all') return doConnect(true);
   if (id === 'b-test') { poller.stop('adapter test'); wantLive = false; return doTest(); }
   if (id === 'b-live') return goLive();
+  if (id === 'b-csv') {
+    store.flush().then(() => store.telemetryRange()).then((rows) => { download(`nexon-readings-${stamp()}.csv`, telemetryCsv(rows), 'text/csv'); dataMsg(`Exported ${rows.length} readings.`); });
+    return;
+  }
+  if (id === 'b-backup') {
+    store.flush().then(() => store.backup({ settings, adapterTest: report })).then((b) => { download(`nexon-backup-${stamp()}.json`, JSON.stringify(b), 'application/json'); dataMsg('Backup saved to Downloads.'); });
+    return;
+  }
+  if (id === 'b-restore') { document.getElementById('f-restore').click(); return; }
+  if (id === 'b-del') {
+    if (!delArmed) { delArmed = true; render(); setTimeout(() => { delArmed = false; if (location.hash === '#prefs') render(); }, 5000); return; }
+    delArmed = false;
+    store.clear('telemetry').then(() => store.clear('sessions')).then(() => { dataInfo = null; render(); });
+    return;
+  }
   if (id === 'b-livestop') return stopLive();
   if (id === 'b-stop') return elm.disconnect();
   if (id === 'b-copy') {
@@ -420,8 +521,28 @@ view.addEventListener('click', (e) => {
   if (t) { document.getElementById('tcmd').value = t.dataset.try; showCheck(t.dataset.try); }
 });
 
+view.addEventListener('change', async (e) => {
+  if (e.target.id !== 'f-restore' || !e.target.files[0]) return;
+  try {
+    const obj = JSON.parse(await e.target.files[0].text());
+    const n = await store.restore(obj);
+    if (obj.settings) { settings = { ...settings, ...obj.settings }; saveSettings(settings); }
+    if (obj.adapterTest) { report = obj.adapterTest; saveLast(report); }
+    dataInfo = null; render();
+    setTimeout(() => dataMsg(`Restored ${n.telemetry} readings, ${n.sessions} sessions, ${n.fillups} fill-ups.`), 300);
+  } catch (err) { dataMsg(`Restore failed: ${err.message}`); }
+});
+
 view.addEventListener('submit', (e) => {
   e.preventDefault();
+  if (e.target.id === 'fform') {
+    const n = (id) => { const x = parseFloat(document.getElementById(id).value); return Number.isFinite(x) ? x : null; };
+    const f = { ts: Date.now(), litres: n('fl'), rupees: n('fr'), odometerKm: n('fo'), full: document.getElementById('ff').checked };
+    if (!f.litres || f.odometerKm == null) return;
+    if (f.odometerKm > (settings.odometerKm || 0)) { settings.odometerKm = f.odometerKm; saveSettings(settings); }
+    store.put('fillups', f).then(() => { dataInfo = null; render(); });
+    return;
+  }
   if (e.target.id === 'tform') { showCheck(document.getElementById('tcmd').value); return; }
   if (e.target.id === 'sform') {
     const num = (id) => { const x = parseFloat(document.getElementById(id).value); return Number.isFinite(x) ? x : null; };
@@ -442,7 +563,22 @@ view.addEventListener('submit', (e) => {
   }
 });
 
-addEventListener('hashchange', render);
+addEventListener('hashchange', () => { if (location.hash === '#prefs') dataInfo = null; render(); });
+
+// Open storage, prune old data, and show the last saved values so history survives a restart.
+store.open().then(async () => {
+  storageOk = true;
+  const pruned = await store.prune(settings.retentionDays || 365).catch(() => 0);
+  if (pruned) log.add('info', `Pruned ${pruned} old rows`);
+  const last = await store.lastValues([...TILES.map((t) => t.key).filter((k) => k !== 'BOOST' && k !== 'RV'), '33', 'ATRV']);
+  for (const [pid, r] of Object.entries(last)) {
+    if (!r.ok) continue;
+    const key = pid === 'ATRV' ? 'RV' : pid;
+    if (!poller.latest[key]) poller.latest[key] = { ...r, fromStorage: true };
+  }
+  if (Object.keys(last).length) log.add('info', `Loaded last saved values (${Object.keys(last).length} sensors)`);
+  render();
+}).catch((e) => { storageOk = false; log.add('warn', `Storage unavailable: ${e.message}`); });
 // Offline support when hosted on its own HTTPS address (blocked inside claude.ai, which is fine).
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 render();
