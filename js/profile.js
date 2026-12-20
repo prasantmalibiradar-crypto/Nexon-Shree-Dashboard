@@ -41,7 +41,8 @@ export const VEHICLE = {
     cylinders: 4,
     fuel: 'Diesel',
   },
-  transmission: '5-speed manual',
+  transmission: '6-speed manual', // gear knob photo 20 Dec 2026 (owner first said 5-speed)
+  gears: 6,
   drive: 'FWD',
   tankLitres: 44, // confirmed by owner 19 Dec 2026
   obdPortLocation: 'Driver-side lower dash, inside the fuse box under a removable cover',
@@ -51,7 +52,7 @@ export const VEHICLE = {
 export const FACTS = [
   { key: 'Vehicle', value: 'Tata Nexon XZ, 1st gen, 2018 (India)', label: 'measured', source: 'Owner' },
   { key: 'Engine', value: '1.5 L Revotorq diesel, 4-cyl, 1497 cc, BS4', label: 'measured', source: 'Owner' },
-  { key: 'Gearbox', value: '5-speed manual, FWD', label: 'measured', source: 'Owner' },
+  { key: 'Gearbox', value: '6-speed manual, FWD', label: 'measured', source: 'Gear knob photo, 20 Dec 2026' },
   { key: 'Fuel tank', value: '44 L', label: 'measured', source: 'Owner, from manual (19 Dec 2026)' },
   { key: 'Engine ECU address', value: '$33', label: 'measured', source: 'Car Scanner, 19 Dec 2026' },
   { key: 'OBD protocol', value: 'ISO 14230-4 KWP2000 fast init (K-line), ATDPN = A5. Not CAN. About 250 ms per request, so roughly 4 readings a second in total.', label: 'measured', source: 'Adapter test, 20 Dec 2026' },

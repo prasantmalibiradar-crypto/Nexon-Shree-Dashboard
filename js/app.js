@@ -6,6 +6,20 @@ import { runAdapterTest } from './adaptertest.js';
 import { Poller, initForCar } from './poller.js';
 import { SUPPORTED_PIDS_MEASURED } from './profile.js';
 import { Store, telemetryCsv, toCsv } from './db.js';
+import { TripTracker, learnGears, gearFor, calibrate, FUEL_MODEL } from './analytics.js';
+
+// ---------- Trips and fuel (Phase 7/8) ----------
+let tracker = null;
+let gpsWatch = null;
+let gpsMsg = '';
+let gears = null;          // learned gear centroids
+let gearRatios = [];       // stored ratio samples
+let tripCache = null, fillCache = null;
+let selTrip = null;
+const fuelFactor = () => settings.fuelFactor || 1;
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const idleRaw = (t) => t.idleFuelLRaw ?? ((t.fuelL > 0 && t.fuelLRaw) ? (t.idleFuelL || 0) * t.fuelLRaw / t.fuelL : (t.idleFuelL || 0));
+const rupees = (x) => '₹' + Math.round(x).toLocaleString('en-IN');
 
 // ---------- Storage (Phase 6) ----------
 const store = new Store();
@@ -59,6 +73,10 @@ const pConv = (kpa) => (settings.pressureUnit === 'bar' ? kpa / 100 : kpa);
 const TILES = [
   { key: '0C', label: 'RPM', unit: 'rpm', fmt: fx(0), max: 5000, big: true },
   { key: '0D', label: 'Speed', unit: 'km/h', fmt: fx(0), max: 160, big: true },
+  { key: 'GEAR', label: 'Gear', unit: '', fmt: (v) => (v == null ? '—' : String(v)), calc: true, note: 'From RPM ÷ speed' },
+  { key: 'KML', label: 'Instant', unit: 'km/L', fmt: (v) => (v == null ? '—' : v === Infinity ? '∞' : v > 99 ? '99+' : v.toFixed(1)), calc: true, note: 'Estimate' },
+  { key: 'TRIPKM', label: 'This trip', unit: 'km', fmt: fx(1), calc: true },
+  { key: 'TRIPFUEL', label: 'Trip fuel', unit: 'L', fmt: (v) => (v == null ? '—' : v.toFixed(2)), calc: true, note: '' },
   { key: '05', label: 'Coolant', unit: '°C', fmt: fx(0), max: 120, tone: (v) => (v < 60 ? 'cold' : v > 105 ? 'hot' : '') },
   { key: '42', label: 'ECU voltage', unit: 'V', fmt: fx(2), tone: (v) => (v < 12.2 || v > 15 ? 'hot' : '') },
   { key: 'BOOST', label: 'Boost', unit: pUnit, fmt: (v) => (v == null ? '—' : settings.pressureUnit === 'bar' ? (v / 100).toFixed(2) : Math.round(v)), note: 'MAP − baro', calc: true },
@@ -78,6 +96,15 @@ function supported() {
 }
 
 function tileValue(t) {
+  if (['GEAR', 'KML', 'TRIPKM', 'TRIPFUEL'].includes(t.key)) {
+    if (!tracker) return { v: null, state: 'none' };
+    const st = poller.ageState('0D');
+    const T = tracker.t;
+    if (t.key === 'GEAR') return { v: gears ? gearFor(gears, poller.latest['0D']?.value, poller.latest['0C']?.value) : null, state: st };
+    if (t.key === 'KML') return { v: tracker.instKmL, state: st };
+    if (t.key === 'TRIPKM') return { v: T.distanceKm, state: st };
+    return { v: T.fuelL, state: st };
+  }
   if (t.key === 'BOOST') {
     const map = poller.latest['0B'], baro = poller.latest['33'];
     if (!map?.ok || !baro?.ok) return { v: null, state: 'none' };
@@ -118,6 +145,8 @@ function updateTiles() {
     const tone = v != null && t.tone ? t.tone(v) : '';
     el.dataset.tone = tone;
     const bar = el.querySelector('.bar i');
+    if (t.key === 'TRIPFUEL' && tracker) el.querySelector('.hint').textContent = rupees(tracker.t.fuelL * settings.dieselPricePerL) + ' at ₹' + settings.dieselPricePerL + '/L';
+    if (t.key === 'GEAR' && !gears) el.querySelector('.hint').textContent = 'Learning (needs a few drives)';
     if (bar && t.max) bar.style.width = v == null ? '0%' : Math.max(0, Math.min(100, (v / t.max) * 100)) + '%';
   }
   const raw = document.getElementById('rawbody');
@@ -158,14 +187,42 @@ async function beginSession() {
   if (session) await endSession();
   session = { id: 'S' + Date.now(), start: Date.now(), end: Date.now(), samples: 0, odometerKm: settings.odometerKm, protocol: report?.protocol || '' };
   await store.put('sessions', session).catch(() => {});
+  tracker = new TripTracker({ id: 'T' + session.start, start: session.start, factor: fuelFactor(), overspeedKmh: settings.overspeedKmh || 100 });
+  startGps();
+}
+
+function startGps() {
+  gpsMsg = '';
+  if (!settings.gpsTrips || !('geolocation' in navigator) || gpsWatch != null) return;
+  gpsWatch = navigator.geolocation.watchPosition(
+    (p) => { gpsMsg = ''; tracker?.addGps(p.coords.latitude, p.coords.longitude, p.coords.accuracy, p.timestamp, p.coords.speed != null ? p.coords.speed * 3.6 : null); },
+    (err) => { gpsMsg = 'GPS: ' + err.message; log.add('warn', gpsMsg); },
+    { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
+}
+function stopGps() { if (gpsWatch != null) navigator.geolocation.clearWatch(gpsWatch); gpsWatch = null; }
+
+async function saveTrip(final) {
+  if (!storageOk || !tracker) return;
+  const t = tracker.summary();
+  if (final && t.distanceKm < 0.05 && t.idleS < 60) { await store.del('trips', t.id).catch(() => {}); return; }
+  const { ratios, ...rest } = t;
+  await store.put('trips', { ...rest, session: session?.id }).catch(() => {});
+  if (final && ratios.length) {
+    gearRatios = gearRatios.concat(ratios).slice(-4000);
+    gears = learnGears(gearRatios) || gears;
+    await store.put('kv', { key: 'gears', ratios: gearRatios, centroids: gears }).catch(() => {});
+  }
+  tripCache = null;
 }
 async function endSession() {
+  stopGps();
+  if (tracker) { await saveTrip(true); tracker = null; }
   if (!storageOk || !session) return;
   const s = session; session = null;
   await store.flush().catch(() => {});
   await store.put('sessions', s).catch(() => {});
 }
-setInterval(() => { if (storageOk && session) store.put('sessions', session).catch(() => {}); }, 15000);
+setInterval(() => { if (storageOk && session) { store.put('sessions', session).catch(() => {}); saveTrip(false); } }, 15000);
 addEventListener('visibilitychange', () => { if (document.hidden && storageOk) { store.flush().catch(() => {}); if (session) store.put('sessions', session).catch(() => {}); } });
 
 async function startPolling() {
@@ -203,6 +260,7 @@ poller.on((e) => {
     store.addReading({ pid: r.pid, name: r.name || '', raw: r.raw, value: r.ok ? r.value : null, unit: r.unit || '', ts: r.ts, type: r.type, confidence: r.confidence, ok: !!r.ok, error: r.error || '', session: session.id });
     session.samples++; session.end = r.ts;
   }
+  if (e.type === 'reading' && tracker && e.rec.ok) tracker.feed(e.key === 'RV' ? 'RV' : e.rec.pid, e.rec.value, e.rec.ts);
   if (e.type === 'stopped') { endSession(); updateLiveHeader(); return; }
   if ((location.hash.slice(1) || 'live') === 'live') updateTiles();
 });
@@ -213,19 +271,106 @@ const views = {
     return `
       <div class="livebar"><div id="livestate"></div><div id="livebtns" class="btns"></div></div>
       <div class="tiles">
-        ${TILES.filter((t) => t.key === 'BOOST' ? supported().includes('0B') && supported().includes('33') : t.key === 'RV' || supported().includes(t.key)).map((t) => `
+        ${TILES.filter((t) => t.key === 'BOOST' ? supported().includes('0B') && supported().includes('33') : ['RV', 'GEAR', 'KML', 'TRIPKM', 'TRIPFUEL'].includes(t.key) || supported().includes(t.key)).map((t) => `
           <div class="tile ${t.big ? 'big' : ''}" id="t-${t.key}" data-state="none">
             <div class="l">${esc(t.label)} ${t.calc ? '<span class="tag calculated">Calc</span>' : ''}<span class="s"></span></div>
             <div><b class="n">—</b> <span class="u"></span></div>
             ${t.max ? '<div class="bar"><i></i></div>' : ''}
-            ${t.note ? `<div class="hint">${esc(t.note)}</div>` : ''}
+            ${t.note != null ? `<div class="hint">${esc(t.note)}</div>` : ''}
           </div>`).join('')}
       </div>
       <p class="hint" id="livestats"></p>
+      ${settings.gpsTrips ? `<p class="hint" id="gpsmsg">${esc(gpsMsg)}</p>` : ''}
       <details class="card"><summary><b>Raw data</b> (PID, raw reply, value, age)</summary>
         <div class="scroll"><table class="raw"><thead><tr><th>PID</th><th>Name</th><th>Raw</th><th>Value</th><th>Age</th></tr></thead><tbody id="rawbody"></tbody></table></div>
       </details>
       <p class="hint">Grey values are stale (no fresh reading). Turn the phone sideways for the mount view.</p>`;
+  },
+
+  trips() {
+    if (!storageOk) return '<h2>Trips</h2><div class="card alert">Storage unavailable, so trips can\'t be kept.</div>';
+    if (!tripCache) { loadTrips(); return '<h2>Trips</h2><p class="hint">Loading…</p>'; }
+    const f = fuelFactor();
+    const trips = tripCache.filter((t) => t.distanceKm >= 0.1 || t.idleS >= 60);
+    const t = selTrip && trips.find((x) => x.id === selTrip);
+    if (t) {
+      const L = (t.fuelLRaw || 0) * f;
+      const mins = (t.end - t.start) / 60000;
+      const rows = [
+        ['Distance', `${t.distanceKm.toFixed(1)} km (OBD)${t.gpsKm ? ` · ${t.gpsKm.toFixed(1)} km (GPS)` : ''}`],
+        ['Duration', `${Math.round(mins)} min · moving ${Math.round(t.driveS / 60)} min · idle ${Math.round(t.idleS / 60)} min`],
+        ['Fuel (est.)', `${L.toFixed(2)} L · ${rupees(L * settings.dieselPricePerL)} · idle ${(idleRaw(t) * f).toFixed(2)} L`],
+        ['Economy (est.)', L > 0.01 ? `${(t.distanceKm / L).toFixed(1)} km/L · ${rupees((L * settings.dieselPricePerL) / Math.max(0.1, t.distanceKm))}/km` : '—'],
+        ['Speed', `avg ${Math.round(t.avgSpeed || 0)} km/h · max ${Math.round(t.maxSpeed)} km/h`],
+        ['Driving', `${plural(t.hardAccel, 'hard acceleration')} · ${plural(t.hardBrake, 'hard brake')} · ${Math.round(t.highRpmS)} s above 3500 rpm · ${Math.round(t.overspeedS)} s above ${settings.overspeedKmh || 100} km/h`],
+        ['Eco score', `${t.eco} / 100`],
+      ];
+      setTimeout(() => drawMap(t), 0);
+      return `
+        <div class="btns"><button id="b-tripback">← All trips</button></div>
+        <h2>${esc(new Date(t.start).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }))}</h2>
+        ${t.gps?.length > 1 ? '<div id="map" class="map"></div>' : `<p class="hint">${settings.gpsTrips ? 'No GPS track for this trip.' : 'GPS trips are off in Settings.'}</p>`}
+        <div class="card facts">${rows.map(([k, v]) => `<div class="fact"><div class="k">${k}</div><div>${esc(v)}</div></div>`).join('')}</div>
+        <p class="hint">All trip figures are calculated. Fuel uses the engine power model × calibration ${f.toFixed(2)}.</p>`;
+    }
+    const tot = trips.reduce((a, x) => ({ km: a.km + x.distanceKm, L: a.L + (x.fuelLRaw || 0) * f }), { km: 0, L: 0 });
+    return `
+      <h2>Trips</h2>
+      <div class="counts">
+        <div class="count"><b>${trips.length}</b><span>trips</span></div>
+        <div class="count"><b>${tot.km.toFixed(0)}</b><span>km logged</span></div>
+        <div class="count"><b>${tot.L > 0.05 ? (tot.km / tot.L).toFixed(1) : '—'}</b><span>km/L (est.)</span></div>
+      </div>
+      ${trips.length ? `<div class="card">${trips.map((x) => {
+        const L = (x.fuelLRaw || 0) * f;
+        return `<button class="triprow" data-trip="${esc(x.id)}">
+          <span><b>${esc(new Date(x.start).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }))}</b><br>
+          <span class="hint">${x.distanceKm.toFixed(1)} km · ${Math.round((x.end - x.start) / 60000)} min · ${L.toFixed(2)} L · ${rupees(L * settings.dieselPricePerL)}</span></span>
+          <span class="eco" data-eco="${x.eco >= 80 ? 'good' : x.eco >= 60 ? 'ok' : 'poor'}">${x.eco}</span></button>`;
+      }).join('')}</div>
+      <div class="btns"><button id="b-tripcsv">Trips CSV</button></div>` : '<div class="card"><p>No trips yet. Go live and drive; each session with movement becomes a trip.</p></div>'}
+      <p class="hint">The number on the right is the eco score (0–100).</p>`;
+  },
+
+  fuel() {
+    if (!storageOk) return '<h2>Fuel</h2><div class="card alert">Storage unavailable.</div>';
+    if (!tripCache || !fillCache) { loadTrips(); return '<h2>Fuel</h2><p class="hint">Loading…</p>'; }
+    const cal = calibrate(fillCache, tripCache);
+    const f = fuelFactor();
+    const price = settings.dieselPricePerL;
+    const now = new Date(); const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+    const d30 = Date.now() - 30 * 86400000;
+    const sum = (arr) => arr.reduce((a, x) => ({ km: a.km + x.distanceKm, L: a.L + (x.fuelLRaw || 0) * f, idleL: a.idleL + idleRaw(x) * f }), { km: 0, L: 0, idleL: 0 });
+    const m = sum(tripCache.filter((t) => t.start >= monthStart));
+    const last30 = sum(tripCache.filter((t) => t.start >= d30));
+    const kmL = last30.L > 0.2 ? last30.km / last30.L : null;
+    const spentMonth = fillCache.filter((x) => x.ts >= monthStart).reduce((a, x) => a + (x.rupees || 0), 0);
+    const lastFull = fillCache.filter((x) => x.full).sort((a, b) => b.ts - a.ts)[0];
+    const since = lastFull ? sum(tripCache.filter((t) => t.start >= lastFull.ts)) : null;
+    const left = since ? Math.max(0, settings.tankLitres - since.L) : null;
+    const range = left != null && kmL ? left * kmL : null;
+    const big = (v, l, sub) => `<div class="count"><b>${v}</b><span>${l}</span>${sub ? `<span class="hint" style="display:block">${sub}</span>` : ''}</div>`;
+    return `
+      <h2>Fuel</h2>
+      <div class="counts">
+        ${big(kmL ? kmL.toFixed(1) : '—', 'km/L, last 30 days', 'estimate')}
+        ${big(kmL ? '₹' + (price / kmL).toFixed(2) : '—', 'per km', 'estimate')}
+        ${big(range ? Math.round(range) + ' km' : '—', 'range left', lastFull ? `since full fill ${new Date(lastFull.ts).toLocaleDateString()}` : 'log a full fill-up')}
+      </div>
+      <div class="card facts">
+        <div class="fact"><div class="k">This month</div><div>${m.km.toFixed(0)} km logged · ${m.L.toFixed(1)} L est. · ${rupees(m.L * price)} est.<br><span class="hint">Idle used ${m.idleL.toFixed(2)} L (${rupees(m.idleL * price)})</span></div></div>
+        <div class="fact"><div class="k">Spent (fill-ups)</div><div>${rupees(spentMonth)} this month <span class="tag measured">Your entries</span></div></div>
+        <div class="fact"><div class="k">Fuel left (est.)</div><div>${left != null ? `${left.toFixed(1)} of ${settings.tankLitres} L` : '—'}<div class="why">The car doesn't report fuel level. This assumes the tank was full at your last full fill and only counts trips the app logged.</div></div></div>
+        <div class="fact"><div class="k">Calibration</div><div>× ${f.toFixed(2)} ${cal.factor ? tag('calculated') : '<span class="tag unknown">Not calibrated</span>'}
+          <div class="why">${cal.factor ? 'Learned from your full-tank fill-ups.' : 'Needs two full-tank fill-ups with the app logging most of the driving in between.'} Model: torque (PID 62) × RPM × 260 Nm, ${Math.round(FUEL_MODEL.efficiency * 100)}% efficiency. No fuel-rate PID on this car.</div></div></div>
+      </div>
+      <div class="card">
+        <h3>Between full fills (actual)</h3>
+        ${cal.pairs.length ? `<table class="raw"><thead><tr><th>To</th><th>km</th><th>L</th><th>km/L</th><th>App saw</th></tr></thead><tbody>
+          ${cal.pairs.slice(-6).reverse().map((p) => `<tr><td>${new Date(p.to).toLocaleDateString()}</td><td>${Math.round(p.km)}</td><td>${p.litres}</td><td>${p.actualKmL.toFixed(1)}</td><td>${Math.round(p.coverage * 100)}%</td></tr>`).join('')}
+        </tbody></table>` : '<p class="hint">Log two full-tank fill-ups (Settings → Add a fill-up) to see real km/L from the pump.</p>'}
+        <p><a href="#prefs">Add a fill-up →</a></p>
+      </div>`;
   },
 
   connect() {
@@ -365,6 +510,8 @@ const views = {
           <option value="kPa" ${s.pressureUnit === 'kPa' ? 'selected' : ''}>kPa</option>
           <option value="bar" ${s.pressureUnit === 'bar' ? 'selected' : ''}>bar</option>
         </select>
+        <label for="ovs">Overspeed warning (km/h)</label>
+        <input id="ovs" type="number" inputmode="numeric" min="40" max="160" step="5" value="${esc(s.overspeedKmh || 100)}">
         <label for="ret">Keep raw sensor data for (days) <span class="hint">trips and fill-ups are kept until you delete them</span></label>
         <input id="ret" type="number" inputmode="numeric" min="7" max="3650" step="1" value="${esc(s.retentionDays)}">
         <div class="check"><input id="gps" type="checkbox" ${s.gpsTrips ? 'checked' : ''}><label for="gps" style="margin:0">Record trips with GPS</label></div>
@@ -425,6 +572,48 @@ async function refreshData() {
   if (location.hash === '#prefs') render();
 }
 
+async function loadTrips() {
+  if (!storageOk) return;
+  tripCache = await store.recent('trips', 500, 'start');
+  fillCache = await store.all('fillups');
+  const cal = calibrate(fillCache, tripCache);
+  if (cal.factor && Math.abs(cal.factor - fuelFactor()) > 0.01) { settings.fuelFactor = Math.round(cal.factor * 1000) / 1000; saveSettings(settings); }
+  const v = location.hash.slice(1);
+  if (v === 'trips' || v === 'fuel') render();
+}
+
+let leafletP = null;
+function loadLeaflet() {
+  if (window.L) return Promise.resolve();
+  if (leafletP) return leafletP;
+  leafletP = new Promise((res, rej) => {
+    const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'; document.head.appendChild(css);
+    const js = document.createElement('script'); js.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'; js.onload = res; js.onerror = () => rej(new Error('Map library did not load (offline?)')); document.head.appendChild(js);
+  });
+  return leafletP;
+}
+async function drawMap(t) {
+  const el = document.getElementById('map');
+  if (!el || !t.gps || t.gps.length < 2) return;
+  try {
+    await loadLeaflet();
+    const map = window.L.map(el, { attributionControl: true });
+    window.L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
+    const line = window.L.polyline(t.gps.map((p) => [p[0], p[1]]), { color: '#56b4e9', weight: 5 }).addTo(map);
+    window.L.circleMarker(t.gps[0], { radius: 7, color: '#009e73', fillOpacity: 1 }).addTo(map);
+    window.L.circleMarker(t.gps[t.gps.length - 1], { radius: 7, color: '#e69f00', fillOpacity: 1 }).addTo(map);
+    map.fitBounds(line.getBounds(), { padding: [20, 20] });
+  } catch (e) {
+    // Offline fallback: draw the track as a plain outline.
+    const pts = t.gps.map((p) => [p[1], -p[0]]);
+    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    const w = Math.max(x1 - x0, 1e-6), h = Math.max(y1 - y0, 1e-6), sc = 300 / Math.max(w, h);
+    const path = pts.map((p, i) => `${i ? 'L' : 'M'}${((p[0] - x0) * sc + 10).toFixed(1)},${((p[1] - y0) * sc + 10).toFixed(1)}`).join('');
+    el.innerHTML = `<svg viewBox="0 0 ${w * sc + 20} ${h * sc + 20}" width="100%" height="100%" preserveAspectRatio="xMidYMid meet"><path d="${path}" fill="none" stroke="#56b4e9" stroke-width="4" stroke-linejoin="round"/></svg><p class="hint" style="position:relative;top:-40px;padding:0 10px">Map tiles need internet. Showing the track shape only.</p>`;
+  }
+}
+
 function download(name, text, type = 'text/plain') {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text], { type }));
@@ -438,7 +627,9 @@ function render() {
   let v = location.hash.slice(1);
   if (v === 'expect') v = 'profile';
   if (!views[v]) v = 'live';
-  view.innerHTML = v === 'profile' ? views.profile() + views.expect() : views[v]();
+  view.innerHTML = v === 'profile'
+    ? views.profile() + `<div class="btns"><a class="btn" href="#connect">Adapter test</a><a class="btn" href="#safety">Safety guard</a></div>` + views.expect()
+    : views[v]();
   if (v === 'live') { updateLiveHeader(); updateTiles(); }
   document.querySelectorAll('.tabs a').forEach((a) => a.setAttribute('aria-current', a.dataset.v === v ? 'page' : 'false'));
   
@@ -486,6 +677,15 @@ view.addEventListener('click', (e) => {
   if (id === 'b-all') return doConnect(true);
   if (id === 'b-test') { poller.stop('adapter test'); wantLive = false; return doTest(); }
   if (id === 'b-live') return goLive();
+  const tr = e.target.closest('[data-trip]');
+  if (tr) { selTrip = tr.dataset.trip; render(); window.scrollTo(0, 0); return; }
+  if (id === 'b-tripback') { selTrip = null; render(); return; }
+  if (id === 'b-tripcsv') {
+    const f = fuelFactor();
+    download(`nexon-trips-${stamp()}.csv`, toCsv(tripCache.map((t) => ({ ...t, startIso: new Date(t.start).toISOString(), endIso: new Date(t.end).toISOString(), fuelEstL: ((t.fuelLRaw || 0) * f).toFixed(3), rupeesEst: Math.round((t.fuelLRaw || 0) * f * settings.dieselPricePerL) })),
+      ['startIso', 'endIso', 'distanceKm', 'gpsKm', 'fuelEstL', 'rupeesEst', 'idleS', 'driveS', 'maxSpeed', 'avgSpeed', 'hardAccel', 'hardBrake', 'highRpmS', 'overspeedS', 'eco']), 'text/csv');
+    return;
+  }
   if (id === 'b-csv') {
     store.flush().then(() => store.telemetryRange()).then((rows) => { download(`nexon-readings-${stamp()}.csv`, telemetryCsv(rows), 'text/csv'); dataMsg(`Exported ${rows.length} readings.`); });
     return;
@@ -553,6 +753,7 @@ view.addEventListener('submit', (e) => {
       tankLitres: num('tank') ?? VEHICLE.tankLitres,
       pressureUnit: document.getElementById('punit').value,
       retentionDays: num('ret') ?? settings.retentionDays,
+      overspeedKmh: num('ovs') ?? 100,
       gpsTrips: document.getElementById('gps').checked,
       keepScreenOn: document.getElementById('wake').checked,
       diagnosticOnly: document.getElementById('diag').checked,
@@ -563,7 +764,7 @@ view.addEventListener('submit', (e) => {
   }
 });
 
-addEventListener('hashchange', () => { if (location.hash === '#prefs') dataInfo = null; render(); });
+addEventListener('hashchange', () => { if (location.hash === '#prefs') dataInfo = null; if (location.hash === '#trips' || location.hash === '#fuel') { tripCache = null; fillCache = null; } render(); });
 
 // Open storage, prune old data, and show the last saved values so history survives a restart.
 store.open().then(async () => {
@@ -577,6 +778,8 @@ store.open().then(async () => {
     if (!poller.latest[key]) poller.latest[key] = { ...r, fromStorage: true };
   }
   if (Object.keys(last).length) log.add('info', `Loaded last saved values (${Object.keys(last).length} sensors)`);
+  const g = await store.get('kv', 'gears').catch(() => null);
+  if (g) { gearRatios = g.ratios || []; gears = g.centroids || null; }
   render();
 }).catch((e) => { storageOk = false; log.add('warn', `Storage unavailable: ${e.message}`); });
 // Offline support when hosted on its own HTTPS address (blocked inside claude.ai, which is fine).

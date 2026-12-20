@@ -147,3 +147,10 @@ summary { min-height: 44px; display: flex; align-items: center; cursor: pointer;
   .tile .n { font-size: 34px; } .tile.big .n { font-size: 52px; }
   body { padding-bottom: 64px; } .tabs a { min-height: 48px; }
 }
+
+.map { height: 320px; border-radius: 12px; margin-bottom: 12px; background: var(--panel); }
+.triprow { display: flex; width: 100%; justify-content: space-between; align-items: center; gap: 10px; text-align: left; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; padding: 10px 0; font-weight: 400; }
+.triprow:last-child { border-bottom: 0; }
+.eco { font-size: 22px; font-weight: 700; min-width: 2.2em; text-align: center; padding: 4px 6px; border-radius: 8px; border: 2px solid; }
+.eco[data-eco="good"] { color: var(--green); } .eco[data-eco="ok"] { color: var(--yellow); } .eco[data-eco="poor"] { color: var(--orange); }
+a.btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; color: var(--ink); flex: 1 1 150px; }

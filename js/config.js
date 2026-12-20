@@ -14,6 +14,8 @@ export const DEFAULT_SETTINGS = {
   gpsTrips: true,
   keepScreenOn: true,        // a PWA cannot log with the screen off
   diagnosticOnly: false,     // true = connect, read codes and bitmap only, no live polling
+  overspeedKmh: 100,
+  fuelFactor: 1,             // learned from full-tank fill-ups
   cloudAi: { enabled: false, apiKey: '' },
 };
 
@@ -37,7 +39,7 @@ export const ADAPTER = {
 export const POLLING = {
   commandTimeoutMs: 2000,
   retries: 2,
-  minGapMs: 120,                 // gap between requests on CAN
+  minGapMs: 60,                  // gap after each reply (K-line P3 minimum is 55 ms)
   minGapMsKline: 300,            // K-line is slower; used if ATDPN reports protocol 3/4/5
   intervalsMs: { fast: 1000, medium: 3000, slow: 15000, once: Infinity },
   engineOffFactor: 5,            // everything 5x slower when RPM = 0

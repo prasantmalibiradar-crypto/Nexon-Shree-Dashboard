@@ -5,9 +5,10 @@ import { POLLING } from './config.js';
 
 // Interval per PID in ms (engine running). Order = priority on ties.
 export const LIVE_PLAN = [
-  ['0C', 1000], ['0D', 1000],                       // RPM, speed
-  ['0B', 3000], ['10', 3000], ['5A', 3000], ['04', 3000], // MAP, MAF, pedal, load
-  ['05', 8000], ['23', 8000], ['2C', 8000], ['42', 8000], ['0F', 8000], ['62', 8000],
+  ['0C', 1000], ['0D', 1000],                       // RPM, speed (distance, gear)
+  ['62', 2000],                                     // torque (fuel model)
+  ['5A', 3000], ['0B', 4000], ['10', 4000], ['04', 8000], // pedal, MAP, MAF, load
+  ['05', 10000], ['23', 10000], ['2C', 10000], ['42', 10000], ['0F', 10000],
   ['33', 30000], ['21', 60000], ['31', 60000], ['1F', 30000], ['30', 120000], ['4D', 120000], ['4E', 120000],
 ];
 const ADAPTER_VOLT_MS = 15000; // ATRV is answered by the adapter, not the ECU
