@@ -1,6 +1,6 @@
 {
-  "name": "Nexon OBD dashboard",
-  "short_name": "Nexon",
+  "name": "Shree's Board",
+  "short_name": "Shree's Board",
   "description": "Read-only OBD2 dashboard for a Tata Nexon diesel",
   "start_url": "./#live",
   "scope": "./",
@@ -9,6 +9,11 @@
   "background_color": "#ffffff",
   "theme_color": "#ffffff",
   "icons": [
-    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
   ]
 }

@@ -30,16 +30,16 @@ jobs:
           keytool -genkeypair -keystore ks.jks -storepass android -keypass android -alias nexon \
             -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Nexon dashboard"
           "$BT/zipalign" -f 4 android/app/build/outputs/apk/release/app-release-unsigned.apk aligned.apk
-          "$BT/apksigner" sign --ks ks.jks --ks-pass pass:android --out nexon-dashboard.apk aligned.apk
-          "$BT/apksigner" verify --print-certs nexon-dashboard.apk
+          "$BT/apksigner" sign --ks ks.jks --ks-pass pass:android --out shrees-board.apk aligned.apk
+          "$BT/apksigner" verify --print-certs shrees-board.apk
       - uses: actions/upload-artifact@v4
         with:
           name: nexon-dashboard-apk
-          path: nexon-dashboard.apk
+          path: shrees-board.apk
       - name: Publish to the Releases page
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="android-${{ github.run_number }}"
-          gh release create "$TAG" nexon-dashboard.apk --title "Android app $TAG" \
+          gh release create "$TAG" shrees-board.apk --title "Shree's Board app $TAG" \
             --notes "Opens the read-only dashboard full screen in Chrome. Install: download the APK on the phone and allow installs from Chrome."
