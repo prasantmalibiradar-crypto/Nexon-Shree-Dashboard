@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Nexon</string>
-    <color name="bg">#0B0F14</color>
+    <color name="bg">#FFFFFF</color>
     <string name="asset_statements" translatable="false">[{\"relation\": [\"delegate_permission/common.handle_all_urls\"], \"target\": {\"namespace\": \"web\", \"site\": \"https://prasantmalibiradar-crypto.github.io\"}}]</string>
 </resources>

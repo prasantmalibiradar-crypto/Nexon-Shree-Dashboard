@@ -1,16 +1,17 @@
-/* Dark, high contrast, colour-blind safe (Okabe-Ito). No purple, no gradients. */
+/* Light: white background, dark text. Colour-blind safe (Okabe-Ito hues, darkened for
+   at least 4.5:1 contrast on white). No purple, no gradients. */
 :root {
-  color-scheme: dark;
-  --bg: #0b0f14;
-  --panel: #151b22;
-  --line: #2a333d;
-  --ink: #f2f5f7;
-  --dim: #a9b4bf;
-  --blue: #56b4e9;
-  --green: #009e73;
-  --orange: #e69f00;
-  --yellow: #f0e442;
-  --red: #d55e00;
+  color-scheme: light;
+  --bg: #ffffff;
+  --panel: #f4f6f8;
+  --line: #d3d9df;
+  --ink: #11161c;
+  --dim: #4b5663;
+  --blue: #0067a3;
+  --green: #00745a;
+  --orange: #a85a00;
+  --yellow: #7a6a00;
+  --red: #b34700;
 }
 * { box-sizing: border-box; min-width: 0; }
 body {
@@ -69,7 +70,7 @@ button, .btn {
   border-radius: 10px; border: 2px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer;
 }
 button[aria-pressed="true"] { border-color: var(--blue); color: var(--blue); }
-button.primary { background: var(--blue); border-color: var(--blue); color: #001018; }
+button.primary { background: var(--blue); border-color: var(--blue); color: #ffffff; }
 button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible { outline: 3px solid var(--yellow); outline-offset: 2px; }
 
 .row { padding: 10px 0; border-bottom: 1px solid var(--line); }
@@ -165,14 +166,14 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
 .finding { padding: 8px 0; }
 .ev { margin: 6px 0 0; padding-left: 18px; color: var(--dim); font-size: 14px; }
 .ev li { margin: 2px 0; }
-.note-strong { border-left: 4px solid var(--orange); padding: 6px 10px; margin: 8px 0; background: rgba(230,159,0,.08); }
+.note-strong { border-left: 4px solid var(--orange); padding: 6px 10px; margin: 8px 0; background: rgba(168,90,0,.08); }
 .aibox { border: 1px solid var(--blue); border-radius: 10px; padding: 10px; margin: 10px 0; }
 .aitext { white-space: pre-wrap; }
 .askrow input { font-family: inherit; text-transform: none; letter-spacing: 0; }
 
 /* Reports (Phase 11) */
 .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 8px 0; }
-.seg button[aria-pressed="true"] { background: var(--blue); color: #0b0f14; border-color: var(--blue); }
+.seg button[aria-pressed="true"] { background: var(--blue); color: #ffffff; border-color: var(--blue); }
 .periodnav { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 0 12px; }
 .periodnav b { font-size: 18px; text-align: center; flex: 1; }
 .periodnav button { min-width: 56px; }

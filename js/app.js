@@ -900,9 +900,9 @@ async function drawMap(t) {
     await loadLeaflet();
     const map = window.L.map(el, { attributionControl: true });
     window.L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
-    const line = window.L.polyline(t.gps.map((p) => [p[0], p[1]]), { color: '#56b4e9', weight: 5 }).addTo(map);
-    window.L.circleMarker(t.gps[0], { radius: 7, color: '#009e73', fillOpacity: 1 }).addTo(map);
-    window.L.circleMarker(t.gps[t.gps.length - 1], { radius: 7, color: '#e69f00', fillOpacity: 1 }).addTo(map);
+    const line = window.L.polyline(t.gps.map((p) => [p[0], p[1]]), { color: '#0067a3', weight: 5 }).addTo(map);
+    window.L.circleMarker(t.gps[0], { radius: 7, color: '#00745a', fillOpacity: 1 }).addTo(map);
+    window.L.circleMarker(t.gps[t.gps.length - 1], { radius: 7, color: '#a85a00', fillOpacity: 1 }).addTo(map);
     map.fitBounds(line.getBounds(), { padding: [20, 20] });
   } catch (e) {
     // Offline fallback: draw the track as a plain outline.
@@ -911,7 +911,7 @@ async function drawMap(t) {
     const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
     const w = Math.max(x1 - x0, 1e-6), h = Math.max(y1 - y0, 1e-6), sc = 300 / Math.max(w, h);
     const path = pts.map((p, i) => `${i ? 'L' : 'M'}${((p[0] - x0) * sc + 10).toFixed(1)},${((p[1] - y0) * sc + 10).toFixed(1)}`).join('');
-    el.innerHTML = `<svg viewBox="0 0 ${w * sc + 20} ${h * sc + 20}" width="100%" height="100%" preserveAspectRatio="xMidYMid meet"><path d="${path}" fill="none" stroke="#56b4e9" stroke-width="4" stroke-linejoin="round"/></svg><p class="hint" style="position:relative;top:-40px;padding:0 10px">Map tiles need internet. Showing the track shape only.</p>`;
+    el.innerHTML = `<svg viewBox="0 0 ${w * sc + 20} ${h * sc + 20}" width="100%" height="100%" preserveAspectRatio="xMidYMid meet"><path d="${path}" fill="none" stroke="#0067a3" stroke-width="4" stroke-linejoin="round"/></svg><p class="hint" style="position:relative;top:-40px;padding:0 10px">Map tiles need internet. Showing the track shape only.</p>`;
   }
 }
 
