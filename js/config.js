@@ -17,6 +17,7 @@ export const DEFAULT_SETTINGS = {
   overspeedKmh: 100,
   fuelFactor: 1,             // learned from full-tank fill-ups
   cloudAi: { enabled: false, apiKey: '' },
+  pucValidUntil: '2026-01-27', // from the PUC certificate photo (20 Dec 2026); edit in Settings
 };
 
 // Adapter. The BLE name was seen on the phone; the GATT UUIDs are candidates only.

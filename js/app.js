@@ -24,6 +24,15 @@ let carReady = false;   // adapter initialised for this car since the last conne
 const fuelFactor = () => settings.fuelFactor || 1;
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const idleRaw = (t) => t.idleFuelLRaw ?? ((t.fuelL > 0 && t.fuelLRaw) ? (t.idleFuelL || 0) * t.fuelLRaw / t.fuelL : (t.idleFuelL || 0));
+// ---------- PUC reminder (Phase 12) ----------
+function pucBanner() {
+  const d = settings.pucValidUntil ? new Date(settings.pucValidUntil + 'T23:59:59') : null;
+  if (!d || isNaN(d)) return '';
+  const days = Math.floor((d - Date.now()) / 86400000);
+  if (days > 30) return '';
+  return `<div class="card alert"><b>${days < 0 ? `PUC (emission) certificate expired ${-days} days ago` : `PUC certificate expires in ${days} day${days === 1 ? '' : 's'}`}</b> (valid until ${esc(d.toLocaleDateString('en-IN', { dateStyle: 'medium' }))}). Get it tested at an emission centre, then update the date in <a href="#prefs">Settings</a>.</div>`;
+}
+
 // ---------- Reports (Phase 11) ----------
 let repKind = 'week', repAnchor = Date.now(), repData = null;
 async function loadReportData() {
@@ -208,10 +217,11 @@ function updateLiveHeader() {
   const set = (node, html) => { if (node && node.dataset.h !== html) { node.innerHTML = html; node.dataset.h = html; } };
   set(el, st === 'connected' && poller.running
     ? `<span class="pill live">Live</span> <span class="hint">${poller.engineOff() ? 'Engine off: polling slowed' : 'Polling ' + poller.plan.length + ' sensors'}</span>`
+    : st === 'connected' && settings.diagnosticOnly ? `<span class="pill live">Connected</span> <span class="hint">${esc(liveMsg)}</span>`
     : reconnecting ? '<span class="pill stale">Reconnecting…</span>'
     : st === 'connecting' ? '<span class="pill stale">Connecting…</span>'
-    : `<span class="pill off">Disconnected</span> <span class="hint">${esc(liveMsg)}</span>`);
-  set(document.getElementById('livebtns'), poller.running || reconnecting
+    : `<span class="pill off">Disconnected</span> <span class="hint">${esc(liveMsg)}</span>${liveMsg ? ' <a href="#help">Troubleshooting</a>' : ''}`);
+  set(document.getElementById('livebtns'), poller.running || reconnecting || (st === 'connected' && settings.diagnosticOnly)
     ? '<button id="b-livestop">Stop</button>'
     : `<button class="primary" id="b-live" ${bluetoothSupport().ok ? '' : 'disabled'}>Connect and go live</button>`);
 }
@@ -350,6 +360,12 @@ addEventListener('visibilitychange', () => { if (document.hidden && storageOk) {
 async function startPolling() {
   await initForCar(elm, log);
   carReady = true;
+  if (settings.diagnosticOnly) {
+    liveMsg = 'Diagnostic-only mode is on, so live polling is off. Use Health to read codes, or turn it off in Settings.';
+    log.add('info', 'Diagnostic-only mode: connected, not polling');
+    updateLiveHeader();
+    return;
+  }
   await beginSession();
   poller.setSupported(supported());
   updateLiveHeader();
@@ -392,6 +408,7 @@ setInterval(() => { if ((location.hash.slice(1) || 'live') === 'live') { updateT
 const views = {
   live() {
     return `
+      ${pucBanner()}
       <div class="livebar"><div id="livestate"></div><div id="livebtns" class="btns"></div></div>
       <div class="tiles">
         ${TILES.filter((t) => t.key === 'BOOST' ? supported().includes('0B') && supported().includes('33') : ['RV', 'GEAR', 'KML', 'TRIPKM', 'TRIPFUEL'].includes(t.key) || supported().includes(t.key)).map((t) => `
@@ -512,6 +529,7 @@ const views = {
     const diff = h ? diffCodes(prevHealth, h) : null;
     return `
       <h2>Health</h2>
+      ${pucBanner()}
       <div class="btns"><button class="primary" id="b-health" ${healthBusy || !bluetoothSupport().ok ? 'disabled' : ''}>${healthBusy ? 'Reading…' : 'Read codes and health'}</button></div>
       ${healthMsg ? `<p class="hint">${esc(healthMsg)}</p>` : ''}
       ${!h ? '<div class="card"><p>No health check yet. Tap the button with the ignition ON. It takes about 15 seconds and only reads.</p></div>' : `
@@ -675,6 +693,43 @@ const views = {
       </div>`;
   },
 
+  help() {
+    const sec = (title, items) => `<div class="card"><h3>${title}</h3><ol class="rules">${items.map((x) => `<li>${x}</li>`).join('')}</ol></div>`;
+    return `
+      <h2>Troubleshooting</h2>
+      ${sec('IOS-Vlink does not show in the list', [
+        'Ignition ON. The adapter LED should light up. If it stays dark, check fuse <b>F15 (Cluster/OBD, 10 A)</b> in the driver-side lower fuse box (where the adapter plugs in). That fuse also feeds the instrument cluster, so a dark cluster points to it.',
+        'Close <b>Car Scanner</b> fully (swipe it away from recent apps). The adapter talks to only one app at a time.',
+        'Turn on Bluetooth <b>and</b> Location. Chrome needs both to scan.',
+        'Chrome: \u22ee \u2192 Settings \u2192 Site settings \u2192 <b>Nearby devices</b> (and Bluetooth) \u2192 Allow for this site.',
+        'Don\u2019t pair it in Android\u2019s Bluetooth settings. If you did, tap Forget there and try again.',
+        'Still nothing: tap <b>Show all devices</b> on the Adapter test page. Unplug the adapter for 10 seconds and plug it back in.',
+      ])}
+      ${sec('Connects, but no data', [
+        'Run the <a href="#connect">Adapter test</a>. Your car uses K-line (KWP2000 fast init). The first request after connecting can take 3\u20135 seconds.',
+        '"NO DATA" or "UNABLE TO CONNECT" with the ignition ON but the engine off is normal for a few values. Start the engine.',
+        'If the test keeps failing: switch the ignition off for 30 seconds, then on again. This resets the K-line session.',
+        '"Diagnostic-only mode" in Settings turns live polling off on purpose.',
+      ])}
+      ${sec('It disconnects while driving', [
+        'The app retries by itself 6 times over about a minute, then stops. Tap <b>Connect and go live</b> to start again. The trip continues if it\u2019s within 5 minutes.',
+        'Keep the phone unlocked with the app on screen. Chrome pauses Bluetooth when the screen is off or the app is in the background.',
+        'Android \u2192 Settings \u2192 Apps \u2192 Chrome \u2192 Battery \u2192 <b>Unrestricted</b>. Motorola phones can be strict about this.',
+        'Keep "Keep screen on while connected" ticked in Settings.',
+      ])}
+      ${sec('GPS trips are missing', [
+        'Settings \u2192 "Record trips with GPS" ticked, and Chrome\u2019s Location permission set to Allow.',
+        'Distance still comes from the car\u2019s speed (OBD), so trips are kept even without GPS.',
+        'The map needs internet. Offline, you get the track shape only.',
+      ])}
+      ${sec('Data and updates', [
+        'Everything is stored only in Chrome on this phone. Clearing Chrome\u2019s site data deletes it, so make a <b>Backup file</b> in Settings now and then.',
+        'If the app looks old after an update, pull down to reload, or close it and open it again.',
+        'Adapter quirks: this clone reports ELM327 v2.3 and needs about 250 ms per request on K-line. The app leaves at least 60 ms between requests and never sends programming commands.',
+      ])}
+      <div class="card"><h3>Still stuck?</h3><p>On the <a href="#connect">Adapter test</a> page, tap <b>Copy log + report</b> and paste it in the chat.</p></div>`;
+  },
+
   reports() {
     if (!storageOk) return '<h2>Reports</h2><div class="card alert">Storage unavailable, so there is nothing to report.</div>';
     if (!repData) { loadReportData(); return '<h2>Reports</h2><p class="hint">Loading…</p>'; }
@@ -748,6 +803,8 @@ const views = {
         <input id="ovs" type="number" inputmode="numeric" min="40" max="160" step="5" value="${esc(s.overspeedKmh || 100)}">
         <label for="ret">Keep raw sensor data for (days) <span class="hint">trips and fill-ups are kept until you delete them</span></label>
         <input id="ret" type="number" inputmode="numeric" min="7" max="3650" step="1" value="${esc(s.retentionDays)}">
+        <label for="puc">PUC (emission) certificate valid until <span class="hint">reminder 30 days before</span></label>
+        <input id="puc" type="date" value="${esc(s.pucValidUntil || '')}">
         <div class="check"><input id="gps" type="checkbox" ${s.gpsTrips ? 'checked' : ''}><label for="gps" style="margin:0">Record trips with GPS</label></div>
         <div class="check"><input id="wake" type="checkbox" ${s.keepScreenOn ? 'checked' : ''}><label for="wake" style="margin:0">Keep screen on while connected</label></div>
         <div class="check"><input id="diag" type="checkbox" ${s.diagnosticOnly ? 'checked' : ''}><label for="diag" style="margin:0">Diagnostic-only mode (codes and PID list, no live polling)</label></div>
@@ -870,10 +927,10 @@ const dataMsg = (t) => { const el = document.getElementById('datamsg'); if (el) 
 function render() {
   let v = location.hash.slice(1);
   if (v === 'expect') v = 'profile';
-  const tabV = v === 'reports' ? 'trips' : v;
+  const tabV = v === 'reports' ? 'trips' : ['help', 'connect', 'safety'].includes(v) ? 'profile' : v;
   if (!views[v]) v = 'live';
   view.innerHTML = v === 'profile'
-    ? views.profile() + `<div class="btns"><a class="btn" href="#connect">Adapter test</a><a class="btn" href="#safety">Safety guard</a></div>` + views.expect()
+    ? views.profile() + `<div class="btns"><a class="btn" href="#connect">Adapter test</a><a class="btn" href="#safety">Safety guard</a><a class="btn" href="#help">Troubleshooting</a></div>` + views.expect()
     : views[v]();
   if (v === 'live') { updateLiveHeader(); updateTiles(); }
   document.querySelectorAll('.tabs a').forEach((a) => a.setAttribute('aria-current', a.dataset.v === tabV ? 'page' : 'false'));
@@ -1017,6 +1074,7 @@ view.addEventListener('submit', (e) => {
       gpsTrips: document.getElementById('gps').checked,
       keepScreenOn: document.getElementById('wake').checked,
       diagnosticOnly: document.getElementById('diag').checked,
+      pucValidUntil: document.getElementById('puc').value || null,
     };
     document.getElementById('saved').textContent = saveSettings(settings)
       ? 'Saved on this phone.'
