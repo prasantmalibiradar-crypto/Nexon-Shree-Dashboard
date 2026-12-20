@@ -6,6 +6,7 @@ import { runAdapterTest } from './adaptertest.js';
 import { Poller, initForCar } from './poller.js';
 import { SUPPORTED_PIDS_MEASURED } from './profile.js';
 import { Store, telemetryCsv, toCsv } from './db.js';
+import { readHealth, explain, diffCodes } from './health.js';
 import { TripTracker, learnGears, gearFor, calibrate, FUEL_MODEL } from './analytics.js';
 
 // ---------- Trips and fuel (Phase 7/8) ----------
@@ -16,6 +17,8 @@ let gears = null;          // learned gear centroids
 let gearRatios = [];       // stored ratio samples
 let tripCache = null, fillCache = null;
 let selTrip = null;
+let health = null, prevHealth = null, healthBusy = false, healthMsg = '';
+let carReady = false;   // adapter initialised for this car since the last connect
 const fuelFactor = () => settings.fuelFactor || 1;
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const idleRaw = (t) => t.idleFuelLRaw ?? ((t.fuelL > 0 && t.fuelLRaw) ? (t.idleFuelL || 0) * t.fuelLRaw / t.fuelL : (t.idleFuelL || 0));
@@ -48,7 +51,7 @@ elm.onState = (st) => {
   connPill.className = 'pill ' + (st === 'connected' ? 'live' : st === 'connecting' ? 'stale' : 'off');
   if (st === 'connected' && settings.keepScreenOn && 'wakeLock' in navigator) navigator.wakeLock.request('screen').then((w) => (wakeLock = w)).catch(() => {});
   if (st === 'disconnected' && wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
-  if (st === 'disconnected') poller.stop('adapter disconnected');
+  if (st === 'disconnected') { poller.stop('adapter disconnected'); carReady = false; }
   if (st === 'disconnected' && wantLive && !reconnecting) autoReconnect();
   const v = location.hash.slice(1) || 'live';
   if (v === 'connect') render();
@@ -160,6 +163,40 @@ function updateTiles() {
   }
 }
 
+async function ensureConnected() {
+  if (!elm.device) {
+    const known = navigator.bluetooth.getDevices ? (await navigator.bluetooth.getDevices().catch(() => [])) : [];
+    const dev = known.find((d) => /vlink/i.test(d.name || ''));
+    if (dev) { elm.device = dev; dev.addEventListener('gattserverdisconnected', () => elm.handleDrop()); }
+    else await elm.pick(false);
+  }
+  if (elm.state !== 'connected') await elm.connect();
+}
+
+async function doHealth() {
+  healthBusy = true; healthMsg = 'Connecting…'; render();
+  const wasLive = poller.running;
+  try {
+    await ensureConnected();
+    if (wasLive) { poller.stop('health check'); await new Promise((r) => setTimeout(r, 400)); }
+    if (!carReady) { healthMsg = 'Talking to the ECU…'; render(); await initForCar(elm, log); carReady = true; }
+    healthMsg = 'Reading codes, freeze frame and monitors…'; render();
+    const can = /CAN/.test(report?.protocol || '');
+    const h = await readHealth(elm, { can });
+    prevHealth = health; health = h; healthMsg = '';
+    if (storageOk) {
+      await store.put('dtcs', h).catch(() => {});
+      if (h.freeze) await store.put('freezeFrames', { ts: h.ts, ...h.freeze }).catch(() => {});
+    }
+    log.add('info', `Health read: MIL ${h.mil ? 'on' : 'off'}, stored ${h.stored.join(' ') || 'none'}, pending ${h.pending.join(' ') || 'none'}`);
+  } catch (e) {
+    healthMsg = e.name === 'NotFoundError' ? 'No adapter chosen.' : `Couldn't read: ${e.message}`;
+  }
+  healthBusy = false;
+  if (wasLive && elm.state === 'connected') { poller.start().then(() => updateLiveHeader()); }
+  render();
+}
+
 async function goLive() {
   wantLive = true; liveMsg = '';
   try {
@@ -184,6 +221,8 @@ async function goLive() {
 
 async function beginSession() {
   if (!storageOk) return;
+  // A reconnect within 5 minutes continues the same session and trip.
+  if (session && Date.now() - session.end < 300000) { startGps(); return; }
   if (session) await endSession();
   session = { id: 'S' + Date.now(), start: Date.now(), end: Date.now(), samples: 0, odometerKm: settings.odometerKm, protocol: report?.protocol || '' };
   await store.put('sessions', session).catch(() => {});
@@ -227,6 +266,7 @@ addEventListener('visibilitychange', () => { if (document.hidden && storageOk) {
 
 async function startPolling() {
   await initForCar(elm, log);
+  carReady = true;
   await beginSession();
   poller.setSupported(supported());
   updateLiveHeader();
@@ -261,7 +301,7 @@ poller.on((e) => {
     session.samples++; session.end = r.ts;
   }
   if (e.type === 'reading' && tracker && e.rec.ok) tracker.feed(e.key === 'RV' ? 'RV' : e.rec.pid, e.rec.value, e.rec.ts);
-  if (e.type === 'stopped') { endSession(); updateLiveHeader(); return; }
+  if (e.type === 'stopped') { updateLiveHeader(); return; }
   if ((location.hash.slice(1) || 'live') === 'live') updateTiles();
 });
 setInterval(() => { if ((location.hash.slice(1) || 'live') === 'live') { updateTiles(); updateLiveHeader(); } }, 1000);
@@ -371,6 +411,63 @@ const views = {
         </tbody></table>` : '<p class="hint">Log two full-tank fill-ups (Settings → Add a fill-up) to see real km/L from the pump.</p>'}
         <p><a href="#prefs">Add a fill-up →</a></p>
       </div>`;
+  },
+
+  health() {
+    const h = health;
+    const sev = { high: 'Serious', medium: 'Check soon', low: 'Minor', unknown: 'Unknown' };
+    const codeCard = (c, kind) => {
+      const x = explain(c);
+      return `<div class="row dtc" data-sev="${x.sev}">
+        <div><b class="code">${esc(c)}</b> <span class="tag ${x.sev === 'high' ? 'sev-high' : x.sev === 'medium' ? 'unknown' : 'unsupported_vehicle'}">${sev[x.sev]}</span> <span class="hint">${kind}</span></div>
+        <div>${esc(x.text)}${x.src ? ` <span class="hint">(meaning from ${esc(x.src)})</span>` : ''}</div>
+        <div class="note">${esc(x.advice)}</div>
+        ${x.safety ? '<div class="note" style="color:var(--orange)"><b>Safety-related:</b> please get this checked at a Tata service centre.</div>' : ''}
+      </div>`;
+    };
+    const diff = h ? diffCodes(prevHealth, h) : null;
+    return `
+      <h2>Health</h2>
+      <div class="btns"><button class="primary" id="b-health" ${healthBusy || !bluetoothSupport().ok ? 'disabled' : ''}>${healthBusy ? 'Reading…' : 'Read codes and health'}</button></div>
+      ${healthMsg ? `<p class="hint">${esc(healthMsg)}</p>` : ''}
+      ${!h ? '<div class="card"><p>No health check yet. Tap the button with the ignition ON. It takes about 15 seconds and only reads.</p></div>' : `
+      <p class="hint">Read ${esc(new Date(h.ts).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }))}</p>
+      <div class="counts">
+        <div class="count"><b style="color:${h.mil ? 'var(--orange)' : 'var(--green)'}">${h.mil == null ? '—' : h.mil ? 'ON' : 'OFF'}</b><span>check-engine light</span></div>
+        <div class="count"><b>${h.stored.length}</b><span>stored codes</span></div>
+        <div class="count"><b>${h.pending.length}</b><span>pending codes</span></div>
+      </div>
+      ${diff && (diff.added.length || diff.cleared.length) ? `<div class="card"><b>Since the last check:</b> ${diff.added.length ? 'new ' + esc(diff.added.join(', ')) : ''}${diff.added.length && diff.cleared.length ? ' · ' : ''}${diff.cleared.length ? 'gone ' + esc(diff.cleared.join(', ')) : ''}</div>` : ''}
+      <div class="card">
+        <h3>Confirmed faults (stored)</h3>
+        ${h.stored.length ? h.stored.map((c) => codeCard(c, 'stored')).join('') : '<p>None stored.</p>'}
+      </div>
+      <div class="card">
+        <h3>Possible issues (pending)</h3>
+        <p class="hint">Seen once; becomes stored if it happens again.</p>
+        ${h.pending.length ? h.pending.map((c) => codeCard(c, 'pending')).join('') : '<p>None pending.</p>'}
+      </div>
+      <div class="card">
+        <h3>Permanent codes</h3>
+        ${h.permanent == null ? '<p class="hint">This ECU does not support permanent codes (Mode 0A). <span class="tag unsupported_vehicle">Unsupported by vehicle</span></p>' : h.permanent.length ? h.permanent.map((c) => codeCard(c, 'permanent')).join('') : '<p>None.</p>'}
+      </div>
+      ${h.freeze ? `<div class="card">
+        <h3>Freeze frame (${esc(h.freeze.code)})</h3>
+        <p class="hint">What the engine was doing when the code was set.</p>
+        <table class="raw"><tbody>${h.freeze.values.map((v) => `<tr><td>${esc(v.name)}</td><td>${esc(Math.round(v.value * 100) / 100)} ${esc(v.unit)}</td></tr>`).join('')}</tbody></table>
+      </div>` : ''}
+      <div class="card">
+        <h3>Counters</h3>
+        <table class="raw"><tbody>${Object.values(h.counters).map((v) => `<tr><td>${esc(v.name)}</td><td>${esc(v.value)} ${esc(v.unit)}</td></tr>`).join('') || '<tr><td>—</td></tr>'}</tbody></table>
+      </div>
+      <div class="card">
+        <h3>Readiness monitors</h3>
+        <p class="hint">"Not ready" is normal for a while after codes are cleared or the battery is disconnected.</p>
+        <table class="raw"><tbody>${h.monitors.filter((m) => m.available).map((m) => `<tr><td>${esc(m.name)}</td><td style="color:${m.complete ? 'var(--green)' : 'var(--orange)'}">${m.complete ? 'Ready' : 'Not ready'}</td></tr>`).join('') || '<tr><td>No monitors reported</td></tr>'}</tbody></table>
+      </div>
+      ${h.errors.length ? `<details class="card"><summary>Read problems (${h.errors.length})</summary><div class="v">${esc(h.errors.join(' · '))}</div></details>` : ''}
+      <details class="card"><summary>Raw replies</summary><div class="logbox">${esc(Object.entries(h.raw).map(([k, v]) => `${k} → ${v}`).join('\n'))}</div></details>`}
+      <p class="hint">This app never clears codes. Clearing hides faults and resets readiness; let a Tata service centre do it after a repair.</p>`;
   },
 
   connect() {
@@ -677,6 +774,7 @@ view.addEventListener('click', (e) => {
   if (id === 'b-all') return doConnect(true);
   if (id === 'b-test') { poller.stop('adapter test'); wantLive = false; return doTest(); }
   if (id === 'b-live') return goLive();
+  if (id === 'b-health') return doHealth();
   const tr = e.target.closest('[data-trip]');
   if (tr) { selTrip = tr.dataset.trip; render(); window.scrollTo(0, 0); return; }
   if (id === 'b-tripback') { selTrip = null; render(); return; }
@@ -778,6 +876,8 @@ store.open().then(async () => {
     if (!poller.latest[key]) poller.latest[key] = { ...r, fromStorage: true };
   }
   if (Object.keys(last).length) log.add('info', `Loaded last saved values (${Object.keys(last).length} sensors)`);
+  const hs = await store.recent('dtcs', 2, 'ts').catch(() => []);
+  if (hs[0]) { health = hs[0]; prevHealth = hs[1] || null; }
   const g = await store.get('kv', 'gears').catch(() => null);
   if (g) { gearRatios = g.ratios || []; gears = g.centroids || null; }
   render();

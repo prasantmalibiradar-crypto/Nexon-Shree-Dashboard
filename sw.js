@@ -1,6 +1,6 @@
 // Offline cache so the app opens in one tap with no signal. Bump VERSION on every release.
-const VERSION = 'nexon-v8';
-const FILES = ['./', './index.html', './css/app.css', './js/app.js', './js/config.js', './js/pids.js', './js/profile.js', './js/safety.js', './js/ble.js', './js/adaptertest.js', './js/poller.js', './js/db.js', './js/analytics.js', './manifest.webmanifest', './icon.svg'];
+const VERSION = 'nexon-v9';
+const FILES = ['./', './index.html', './css/app.css', './js/app.js', './js/config.js', './js/pids.js', './js/profile.js', './js/safety.js', './js/ble.js', './js/adaptertest.js', './js/poller.js', './js/db.js', './js/analytics.js', './js/health.js', './manifest.webmanifest', './icon.svg'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(
   caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== VERSION).map((k) => caches.delete(k)))).then(() => self.clients.claim())

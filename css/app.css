@@ -96,7 +96,7 @@ input, select {
 .saved { color: var(--green); font-size: 15px; min-height: 1.5em; margin-top: 8px; }
 
 .tabs {
-  position: fixed; bottom: 0; left: 0; right: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+  position: fixed; bottom: 0; left: 0; right: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));
   background: var(--panel); border-top: 1px solid var(--line); z-index: 3;
 }
 .tabs a {
@@ -154,3 +154,7 @@ summary { min-height: 44px; display: flex; align-items: center; cursor: pointer;
 .eco { font-size: 22px; font-weight: 700; min-width: 2.2em; text-align: center; padding: 4px 6px; border-radius: 8px; border: 2px solid; }
 .eco[data-eco="good"] { color: var(--green); } .eco[data-eco="ok"] { color: var(--yellow); } .eco[data-eco="poor"] { color: var(--orange); }
 a.btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; color: var(--ink); flex: 1 1 150px; }
+
+.tabs a { font-size: 14px; }
+.dtc .code { font-size: 22px; font-family: ui-monospace, monospace; }
+.tag.sev-high { color: var(--red); border-color: var(--red); }
