@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nexon OBD dashboard</title>
+<meta name="claude:search" content="A dark, phone-first read-only OBD2 dashboard for a diesel car. It shows the vehicle profile, which sensors to expect and how each is labelled, the read-only safety guard with a command tester, and settings for fuel price, tank size and odometer. Similar to a car scanner or telematics app.">
+<meta name="theme-color" content="#0b0f14">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap">
+<link rel="stylesheet" href="css/app.css">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg">
+</head>
+<body>
+<header class="top">
+  <div class="title">
+    <h1>Nexon</h1>
+    <span class="sub">XZ · 1.5 diesel · BS4</span>
+  </div>
+  <div class="status" aria-live="polite">
+    <span class="pill ro" title="The app can only read from the car">Read-only</span>
+    <span class="pill off" id="conn">Disconnected</span>
+  </div>
+</header>
+<p class="warn">Don't use this while driving. Set it up when parked, or let a passenger do it.</p>
+
+<main id="view"></main>
+
+<nav class="tabs" aria-label="Sections">
+  <a href="#profile" data-v="profile">Profile</a>
+  <a href="#expect" data-v="expect">Sensors</a>
+  <a href="#safety" data-v="safety">Safety</a>
+  <a href="#prefs" data-v="prefs">Settings</a>
+</nav>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
