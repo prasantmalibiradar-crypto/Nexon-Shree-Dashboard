@@ -1,0 +1,45 @@
+name: Android app
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['android/**', '.github/workflows/android.yml']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Build the APK
+        run: gradle -p android assembleRelease
+      - name: Sign the APK
+        run: |
+          set -e
+          BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          keytool -genkeypair -keystore ks.jks -storepass android -keypass android -alias nexon \
+            -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Nexon dashboard"
+          "$BT/zipalign" -f 4 android/app/build/outputs/apk/release/app-release-unsigned.apk aligned.apk
+          "$BT/apksigner" sign --ks ks.jks --ks-pass pass:android --out nexon-dashboard.apk aligned.apk
+          "$BT/apksigner" verify --print-certs nexon-dashboard.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexon-dashboard-apk
+          path: nexon-dashboard.apk
+      - name: Publish to the Releases page
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="android-${{ github.run_number }}"
+          gh release create "$TAG" nexon-dashboard.apk --title "Android app $TAG" \
+            --notes "Opens the read-only dashboard full screen in Chrome. Install: download the APK on the phone and allow installs from Chrome."

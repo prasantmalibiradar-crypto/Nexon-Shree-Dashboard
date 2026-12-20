@@ -1,0 +1,26 @@
+plugins { id 'com.android.application' }
+
+// Trusted Web Activity: opens the dashboard in Chrome full screen, so Web Bluetooth
+// works exactly as in the browser. The app holds no OBD code of its own.
+def siteUrl = 'https://prasantmalibiradar-crypto.github.io/Nexon-Shree-Dashboard/#live'
+
+android {
+    namespace 'io.github.prasantmalibiradar.nexon'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'io.github.prasantmalibiradar.nexon'
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+        manifestPlaceholders = [siteUrl: siteUrl]
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.5.0'
+}
