@@ -7,9 +7,14 @@ A **read-only** OBD2 dashboard for a 2018 Tata Nexon XZ 1.5 Revotorq diesel (BS4
 | Phase | State |
 |---|---|
 | 1 Profile | Done: vehicle profile, capability labels, safe defaults, read-only guard, PID decoders |
-| 2 Setup | In progress: GitHub Pages hosting, install to home screen, offline cache |
-| 3 Adapter test | Next: needs the phone in the car |
-| 4–12 | Not started |
+| 2 Setup | Done: GitHub Pages hosting, install to home screen, offline cache |
+| 3 Adapter test | Passed in the car, 20 Dec 2026 (K-line KWP2000 fast init) |
+| 4–5 Protocol, live data | Passed in the car (2.6 requests/s, 0 errors) |
+| 6 Storage | Done: IndexedDB, sessions, CSV, backup/restore |
+| 7–8 Dashboard, trips, fuel | Done in simulation; waiting for a real drive |
+| 9 Health | Passed in the car (MIL off, stored P1101) |
+| 10 Assistant | Done: rule-based Ask tab (`js/assistant.js`), optional cloud AI with your own key |
+| 11–12 | Not started |
 
 ## Safety
 
@@ -25,6 +30,10 @@ Every value is marked **Measured**, **Calculated (estimate)**, **Manufacturer-sp
 
 - It can't log with the screen off: Chrome pauses the page. The app keeps the screen on while connected.
 - Web Bluetooth needs Chrome on Android, Bluetooth and Location on, and Car Scanner fully closed.
+
+## Assistant
+
+Answers only from collected data, in four groups: **Confirmed faults** (stored codes), **Possible issues** (data points to it), **Unknown** (no data, or the car can't report it) and **Looks normal or measured**. Each point lists its evidence. Rules: charging voltage, resting voltage, coolant warm-up and overheating, MAF against a speed-density estimate (only above 1300 rpm with EGR closed), boost at high load, idle rail pressure, estimated economy and driving score. It never suggests clearing codes or changing ECU settings, and points safety items to a Tata service centre. Cloud AI (Claude, `claude-opus-5-5`) is off by default; when on, it gets the same findings list, never GPS.
 
 ## Tests
 

@@ -8,6 +8,7 @@ import { SUPPORTED_PIDS_MEASURED } from './profile.js';
 import { Store, telemetryCsv, toCsv } from './db.js';
 import { readHealth, explain, diffCodes } from './health.js';
 import { TripTracker, learnGears, gearFor, calibrate, FUEL_MODEL } from './analytics.js';
+import { analyze, answer, askCloud, QUICK, TOPICS } from './assistant.js';
 
 // ---------- Trips and fuel (Phase 7/8) ----------
 let tracker = null;
@@ -22,6 +23,76 @@ let carReady = false;   // adapter initialised for this car since the last conne
 const fuelFactor = () => settings.fuelFactor || 1;
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const idleRaw = (t) => t.idleFuelLRaw ?? ((t.fuelL > 0 && t.fuelLRaw) ? (t.idleFuelL || 0) * t.fuelLRaw / t.fuelL : (t.idleFuelL || 0));
+// ---------- Assistant (Phase 10) ----------
+let askLog = [];          // [{q, res, ts, cloud: {state, text, error}}] newest first
+let askBusy = false;
+
+// Gather what the app knows: last health read, recent sessions' readings, trips, fill-ups.
+async function assistantData() {
+  let rows = [];
+  if (storageOk) {
+    await store.flush().catch(() => {});
+    const ss = await store.recent('sessions', 6).catch(() => []);
+    const from = ss.length ? Math.min(...ss.map((x) => x.start)) : Date.now() - 7 * 86400000;
+    rows = await store.telemetryRange(Math.max(from, Date.now() - 14 * 86400000)).catch(() => []);
+  }
+  if (!rows.length) rows = poller.history;
+  const trips = storageOk ? await store.recent('trips', 200, 'start').catch(() => []) : [];
+  const fillups = storageOk ? await store.all('fillups').catch(() => []) : [];
+  return { health, rows, trips, fillups, settings, now: Date.now() };
+}
+
+async function ask(q) {
+  q = String(q || '').trim();
+  if (!q || askBusy) return;
+  askBusy = true; render();
+  try {
+    const d = await assistantData();
+    const findings = analyze(d);
+    const res = answer(q, findings);
+    const item = { q, res, ts: Date.now(), n: d.rows.length, cloud: null };
+    askLog.unshift(item); askLog = askLog.slice(0, 10);
+    const ai = settings.cloudAi || {};
+    if (ai.enabled && ai.apiKey) {
+      item.cloud = { state: 'busy' };
+      askBusy = false; render();
+      try { const r = await askCloud(ai.apiKey, q, findings, { odometerKm: settings.odometerKm }); item.cloud = { state: 'ok', text: r.text, model: r.model }; }
+      catch (e) { item.cloud = { state: 'err', error: e.message }; }
+    }
+  } catch (e) { askLog.unshift({ q, ts: Date.now(), error: e.message }); }
+  askBusy = false;
+  if (location.hash === '#ask') render();
+}
+
+const KIND_HEAD = {
+  confirmed: ['Confirmed faults', 'var(--red)', 'Stored fault codes from the ECU.'],
+  possible: ['Possible issues', 'var(--orange)', 'Your data points this way, but nothing is confirmed.'],
+  unknown: ['Unknown', 'var(--dim)', 'No data yet, or the car can\u2019t report it.'],
+  ok: ['Looks normal or measured', 'var(--green)', ''],
+};
+function answerHtml(it) {
+  if (it.error) return `<div class="card"><p class="q">${esc(it.q)}</p><p class="alert">Couldn't answer: ${esc(it.error)}</p></div>`;
+  const r = it.res;
+  const fx = (f) => `<div class="row finding">
+      <div><b>${esc(f.title)}</b> ${f.calc ? '<span class="tag calculated">Estimated</span>' : ''}${f.safety && f.kind !== 'unknown' ? ' <span class="tag sev-high">Safety</span>' : ''}</div>
+      <div>${esc(f.detail)}</div>
+      ${f.affects ? `<div class="note">Affects: ${esc(f.affects)}</div>` : ''}
+      ${f.evidence?.length ? `<ul class="ev">${f.evidence.map((e) => `<li>${esc(e)}</li>`).join('')}</ul>` : ''}
+    </div>`;
+  const cloud = it.cloud ? `<div class="aibox">
+      <div class="hint"><b>Cloud AI</b> ${it.cloud.model ? esc(it.cloud.model) : ''} · answers from the same data below</div>
+      ${it.cloud.state === 'busy' ? '<p class="hint">Asking…</p>' : it.cloud.state === 'ok' ? `<div class="aitext">${esc(it.cloud.text)}</div>` : `<p class="hint">Cloud AI failed (${esc(it.cloud.error)}). The rule-based answer below still applies.</p>`}
+    </div>` : '';
+  return `<div class="card answer">
+    <p class="q">${esc(it.q)}</p>
+    ${!r.matched ? '<p class="hint">I can only answer from your car\u2019s data, and I didn\u2019t recognise the topic, so here is everything. Try one of the quick questions.</p>' : ''}
+    ${r.notes.map((n) => `<div class="note-strong">${esc(n)}</div>`).join('')}
+    ${cloud}
+    ${['confirmed', 'possible', 'unknown', 'ok'].map((k) => r.groups[k].length ? `<h3 style="color:${KIND_HEAD[k][1]}">${KIND_HEAD[k][0]} (${r.groups[k].length})</h3>${KIND_HEAD[k][2] ? `<p class="hint">${KIND_HEAD[k][2]}</p>` : ''}${r.groups[k].map(fx).join('')}` : (k === 'confirmed' && r.topics.includes('codes') ? `<h3 style="color:${KIND_HEAD[k][1]}">${KIND_HEAD[k][0]}</h3><p>None in the data.</p>` : '')).join('')}
+    <p class="hint">Based on ${it.n.toLocaleString()} saved readings${health ? `, codes read ${esc(new Date(health.ts).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }))}` : ', no code read yet'}. Answered ${esc(new Date(it.ts).toLocaleTimeString([], { timeStyle: 'short' }))}.</p>
+  </div>`;
+}
+
 const rupees = (x) => '₹' + Math.round(x).toLocaleString('en-IN');
 
 // ---------- Storage (Phase 6) ----------
@@ -591,6 +662,20 @@ const views = {
       </div>`;
   },
 
+  ask() {
+    const ai = settings.cloudAi || {};
+    return `
+      <h2>Ask</h2>
+      <form class="card" id="askform">
+        <label for="askq">Ask about your car</label>
+        <div class="tester askrow"><input id="askq" placeholder="e.g. Why is my mileage low?" autocomplete="off" enterkeyhint="send">
+        <button class="primary" type="submit" ${askBusy ? 'disabled' : ''}>${askBusy ? 'Checking…' : 'Ask'}</button></div>
+        <div class="filters" style="margin-top:10px">${QUICK.map((q) => `<button type="button" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>
+        <p class="hint">Answers come only from data this app collected. ${ai.enabled && ai.apiKey ? 'Cloud AI is on (Settings).' : 'Rule-based, works offline. Cloud AI is optional in Settings.'} The app never clears codes or changes ECU settings.</p>
+      </form>
+      ${askLog.length ? askLog.map(answerHtml).join('') : '<div class="card"><p>Pick a quick question or type your own.</p></div>'}`;
+  },
+
   prefs() {
     const s = settings;
     return `
@@ -618,6 +703,16 @@ const views = {
         <div class="saved" id="saved" role="status"></div>
       </form>
       ${dataCard()}
+      <form class="card" id="aiform">
+        <h3>Cloud AI (optional)</h3>
+        <p>Off by default. When on, each question in Ask also goes to Claude (Anthropic) with your own API key. The rule-based answer always shows too.</p>
+        <p class="hint">What is sent: your question and the findings list (fault codes, sensor summaries, trip totals, odometer). No GPS location, no raw log. Each question costs a little on your Anthropic account. The key is saved only on this phone.</p>
+        <div class="check"><input id="aion" type="checkbox" ${s.cloudAi?.enabled ? 'checked' : ''}><label for="aion" style="margin:0">Use cloud AI in Ask</label></div>
+        <label for="aikey">Anthropic API key</label>
+        <input id="aikey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…" value="${esc(s.cloudAi?.apiKey || '')}">
+        <button class="primary" type="submit">Save</button>
+        <div class="saved" id="aisaved" role="status"></div>
+      </form>
       <div class="card">
         <h3>Adapter</h3>
         <p>Pair with <b>${esc(ADAPTER.bleName)}</b> from inside the app (Phase 3). Don't pair it in Android's Bluetooth settings, and close Car Scanner first.</p>
@@ -775,6 +870,8 @@ view.addEventListener('click', (e) => {
   if (id === 'b-test') { poller.stop('adapter test'); wantLive = false; return doTest(); }
   if (id === 'b-live') return goLive();
   if (id === 'b-health') return doHealth();
+  const aq = e.target.closest('[data-q]');
+  if (aq) return ask(aq.dataset.q);
   const tr = e.target.closest('[data-trip]');
   if (tr) { selTrip = tr.dataset.trip; render(); window.scrollTo(0, 0); return; }
   if (id === 'b-tripback') { selTrip = null; render(); return; }
@@ -839,6 +936,13 @@ view.addEventListener('submit', (e) => {
     if (!f.litres || f.odometerKm == null) return;
     if (f.odometerKm > (settings.odometerKm || 0)) { settings.odometerKm = f.odometerKm; saveSettings(settings); }
     store.put('fillups', f).then(() => { dataInfo = null; render(); });
+    return;
+  }
+  if (e.target.id === 'askform') { const el = document.getElementById('askq'); const q = el.value; el.value = ''; ask(q); return; }
+  if (e.target.id === 'aiform') {
+    const key = document.getElementById('aikey').value.trim();
+    settings = { ...settings, cloudAi: { enabled: document.getElementById('aion').checked && !!key, apiKey: key } };
+    document.getElementById('aisaved').textContent = !saveSettings(settings) ? "Couldn't save here." : settings.cloudAi.enabled ? 'Saved. Cloud AI is on.' : key ? 'Saved. Cloud AI is off.' : 'Saved. No key, so cloud AI is off.';
     return;
   }
   if (e.target.id === 'tform') { showCheck(document.getElementById('tcmd').value); return; }
