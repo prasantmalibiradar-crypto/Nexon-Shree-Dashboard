@@ -2,7 +2,7 @@
   "name": "Nexon OBD dashboard",
   "short_name": "Nexon",
   "description": "Read-only OBD2 dashboard for a Tata Nexon diesel",
-  "start_url": "./#profile",
+  "start_url": "./#connect",
   "scope": "./",
   "display": "standalone",
   "orientation": "any",

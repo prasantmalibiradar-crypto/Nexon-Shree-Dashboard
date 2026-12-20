@@ -1,6 +1,31 @@
 import { FACTS, CAPABILITIES, VEHICLE, labelInfo } from './profile.js';
 import { checkCommand, SAFETY_SUMMARY } from './safety.js';
 import { loadSettings, saveSettings, POLLING, ADAPTER } from './config.js';
+import { Elm, Log, bluetoothSupport } from './ble.js';
+import { runAdapterTest } from './adaptertest.js';
+
+const log = new Log();
+const elm = new Elm(log);
+let steps = [];
+let report = loadLast();
+let busy = false;
+let wakeLock = null;
+
+function loadLast() { try { return JSON.parse(localStorage.getItem('nexon.lastAdapterTest') || 'null'); } catch { return null; } }
+function saveLast(r) { try { localStorage.setItem('nexon.lastAdapterTest', JSON.stringify(r)); } catch {} }
+
+const connPill = document.getElementById('conn');
+elm.onState = (st) => {
+  connPill.textContent = st === 'connected' ? 'Connected' : st === 'connecting' ? 'Connecting…' : 'Disconnected';
+  connPill.className = 'pill ' + (st === 'connected' ? 'live' : st === 'connecting' ? 'stale' : 'off');
+  if (st === 'connected' && settings.keepScreenOn && 'wakeLock' in navigator) navigator.wakeLock.request('screen').then((w) => (wakeLock = w)).catch(() => {});
+  if (st === 'disconnected' && wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+  if (location.hash === '#connect' || !location.hash) render();
+};
+log.on((e) => {
+  const box = document.getElementById('logbox');
+  if (box) { box.textContent += `${new Date(e.ts).toLocaleTimeString()} [${e.kind}] ${e.text}\n`; box.scrollTop = box.scrollHeight; }
+});
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const tag = (label) => `<span class="tag ${esc(label)}">${esc(labelInfo(label).text)}</span>`;
@@ -9,6 +34,55 @@ let settings = loadSettings();
 let capFilter = 'all';
 
 const views = {
+  connect() {
+    const sup = bluetoothSupport();
+    const st = elm.state;
+    const live = report?.live || {};
+    return `
+      <h2>Adapter test</h2>
+      ${sup.ok ? '' : `<div class="card alert"><b>Bluetooth not available.</b> ${esc(sup.reason)}</div>`}
+      <div class="card">
+        <ol class="rules" style="margin-bottom:8px">
+          <li>Ignition <b>ON</b> (engine running is best). Adapter plugged in.</li>
+          <li>Car Scanner fully closed (swipe it away from recent apps).</li>
+          <li>Bluetooth and Location ON. Don't pair in Android settings.</li>
+        </ol>
+        <div class="btns">
+          ${st === 'connected'
+            ? `<button class="primary" id="b-test" ${busy ? 'disabled' : ''}>${busy ? 'Testing…' : 'Run adapter test'}</button>
+               <button id="b-stop">Disconnect</button>`
+            : `<button class="primary" id="b-conn" ${!sup.ok || st === 'connecting' ? 'disabled' : ''}>Connect to ${esc(ADAPTER.bleName)}</button>
+               <button id="b-all" ${!sup.ok || st === 'connecting' ? 'disabled' : ''}>Show all devices</button>`}
+        </div>
+        <p class="hint">Pick <b>IOS-Vlink</b> in the list. "Show all devices" is only for when it doesn't appear.</p>
+      </div>
+      ${report ? `
+      <div class="card">
+        <div class="verdict ${report.passed ? 'ok' : 'no'}">${report.passed ? 'Passed: live data works' : esc(report.stopReason || 'Some checks failed')}</div>
+        <p class="hint">${esc(new Date(report.finishedAt || report.startedAt).toLocaleString())}</p>
+        <div class="livegrid">
+          ${['RPM', 'Speed', 'Coolant', 'Module voltage'].map((k) => `<div><span>${k}</span><b class="big">${esc(live[k] ?? '—')}</b></div>`).join('')}
+        </div>
+        <p><b>Protocol:</b> ${esc(report.protocol || 'Unknown')}<br>
+        <b>Adapter:</b> ${esc(report.adapter?.version || '—')} · ${esc(report.adapter?.voltage || '—')}<br>
+        <b>Supported PIDs (${report.supportedPids?.length || 0}):</b> <span class="v">${esc((report.supportedPids || []).join(' '))}</span></p>
+      </div>` : ''}
+      ${steps.length ? `<div class="card"><h3>Steps</h3><ul class="steps">
+        ${steps.map((x) => `<li class="${x.ok ? 'ok' : 'no'}"><span class="mk">${x.ok ? '✓' : '✗'}</span>
+          <div><b>${esc(x.name)}</b> ${x.cmd ? `<span class="v">${esc(x.cmd)}</span>` : ''}${x.ms != null ? ` <span class="v">${x.ms} ms</span>` : ''}
+          <div class="v">${esc(x.ok ? x.value : x.error || x.value)}</div></div></li>`).join('')}
+      </ul></div>` : ''}
+      <div class="card">
+        <h3>Log</h3>
+        <div class="logbox" id="logbox">${esc(log.items.map((e) => `${new Date(e.ts).toLocaleTimeString()} [${e.kind}] ${e.text}`).join('\n'))}${log.items.length ? '\n' : ''}</div>
+        <div class="btns">
+          <button id="b-copy">Copy log + report</button>
+          <button id="b-dl">Download</button>
+        </div>
+        <div class="saved" id="copied" role="status"></div>
+      </div>`;
+  },
+
   profile() {
     return `
       <h2>Vehicle profile</h2>
@@ -115,10 +189,10 @@ const views = {
 
 function render() {
   let v = location.hash.slice(1);
-  if (!views[v]) v = 'profile';
+  if (!views[v]) v = 'connect';
   view.innerHTML = views[v]();
   document.querySelectorAll('.tabs a').forEach((a) => a.setAttribute('aria-current', a.dataset.v === v ? 'page' : 'false'));
-  window.scrollTo(0, 0);
+  
 }
 
 function showCheck(cmd) {
@@ -128,7 +202,52 @@ function showCheck(cmd) {
   out.innerHTML = `<div class="result ${r.ok ? 'ok' : 'no'}"><b>${esc(cmd.toUpperCase())}</b>: ${r.ok ? 'Allowed (read-only)' : 'Blocked. ' + esc(r.reason)}</div>`;
 }
 
+function bundle() {
+  return `NEXON ADAPTER TEST\n\nREPORT\n${JSON.stringify(report, null, 2)}\n\nLOG\n${log.toText()}\n`;
+}
+
+async function doConnect(all) {
+  try {
+    await elm.pick(all);
+    await elm.connect();
+  } catch (e) {
+    const msg = e.name === 'NotFoundError' ? 'No adapter chosen (picker closed).' : e.message;
+    log.add('error', msg);
+    elm.setState('disconnected', msg);
+  }
+}
+
+async function doTest() {
+  busy = true; steps = []; render();
+  try {
+    report = await runAdapterTest(elm, (s) => { steps.push(s); render(); });
+    report.adapterUuids = elm.uuids;
+    saveLast(report);
+    log.add('info', report.passed ? 'Adapter test PASSED' : `Adapter test stopped: ${report.stopReason || 'some checks failed'}`);
+  } catch (e) {
+    log.add('error', e.message);
+  }
+  busy = false; render();
+}
+
 view.addEventListener('click', (e) => {
+  const id = e.target.closest('button')?.id;
+  if (id === 'b-conn') return doConnect(false);
+  if (id === 'b-all') return doConnect(true);
+  if (id === 'b-test') return doTest();
+  if (id === 'b-stop') return elm.disconnect();
+  if (id === 'b-copy') {
+    navigator.clipboard.writeText(bundle()).then(() => (document.getElementById('copied').textContent = 'Copied. Paste it in the chat.'))
+      .catch(() => (document.getElementById('copied').textContent = 'Copy blocked. Use Download instead.'));
+    return;
+  }
+  if (id === 'b-dl') {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([bundle()], { type: 'text/plain' }));
+    a.download = `nexon-adapter-test-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.txt`;
+    a.click();
+    return;
+  }
   const f = e.target.closest('[data-f]');
   if (f) { capFilter = f.dataset.f; render(); return; }
   const t = e.target.closest('[data-try]');

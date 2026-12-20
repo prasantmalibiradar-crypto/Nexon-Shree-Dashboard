@@ -28,6 +28,7 @@ export const ADAPTER = {
     // Common for other ELM327 BLE clones.
     { service: '0000fff0-0000-1000-8000-00805f9b34fb', notify: '0000fff1-0000-1000-8000-00805f9b34fb', write: '0000fff2-0000-1000-8000-00805f9b34fb' },
     { service: '0000ffe0-0000-1000-8000-00805f9b34fb', notifyWrite: '0000ffe1-0000-1000-8000-00805f9b34fb' },
+    { service: '000018f0-0000-1000-8000-00805f9b34fb', notify: '00002af0-0000-1000-8000-00805f9b34fb', write: '00002af1-0000-1000-8000-00805f9b34fb' },
   ],
   initSequence: ['ATZ', 'ATE0', 'ATL0', 'ATS0', 'ATH0', 'ATAT1', 'ATSP0', 'ATDPN', 'ATRV'],
 };

@@ -96,7 +96,7 @@ input, select {
 .saved { color: var(--green); font-size: 15px; min-height: 1.5em; margin-top: 8px; }
 
 .tabs {
-  position: fixed; bottom: 0; left: 0; right: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  position: fixed; bottom: 0; left: 0; right: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
   background: var(--panel); border-top: 1px solid var(--line); z-index: 3;
 }
 .tabs a {
@@ -105,3 +105,19 @@ input, select {
 }
 .tabs a[aria-current="page"] { color: var(--ink); border-top-color: var(--blue); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+.btns { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.btns button { flex: 1 1 150px; }
+.steps { list-style: none; margin: 0; padding: 0; }
+.steps li { display: grid; grid-template-columns: 2.2em minmax(0, 1fr); gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.steps .mk { font-weight: 700; font-size: 18px; }
+.steps .ok .mk { color: var(--green); }
+.steps .no .mk { color: var(--red); }
+.steps .v { color: var(--dim); font-size: 14px; overflow-wrap: anywhere; font-family: ui-monospace, monospace; }
+.logbox { max-height: 300px; overflow: auto; font: 12px/1.45 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px; color: var(--dim); }
+.big { font-size: 34px; font-weight: 700; line-height: 1; }
+.livegrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.livegrid div { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+.livegrid span { color: var(--dim); font-size: 14px; display: block; }
+.verdict { font-size: 18px; font-weight: 700; }
+.verdict.ok { color: var(--green); } .verdict.no { color: var(--red); }
