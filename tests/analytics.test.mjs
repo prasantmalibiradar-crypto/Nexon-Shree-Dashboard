@@ -22,3 +22,14 @@ assert.equal(gearFor(c, 60, 1800), 4); assert.equal(gearFor(c, 20, 2500), 1);
 // Calibration: app says raw 1 L per 30 km; actually 1 L per 15 km -> factor 2.
 const cal = calibrate([{ ts: 0, litres: 40, odometerKm: 1000, full: true }, { ts: 10, litres: 20, odometerKm: 1300, full: true }], [{ start: 5, distanceKm: 300, fuelLRaw: 10 }]);
 assert.equal(Math.round(cal.factor * 100) / 100, 2); console.log('calibration ok');
+
+// Distance still counts when speed readings are up to 15 s apart (busy K-line), not beyond.
+{
+  const { TripTracker } = await import('../js/analytics.js');
+  const tr = new TripTracker({ start: 0 });
+  tr.feed('0D', 36, 0); tr.feed('0D', 36, 10000);   // 10 s at 36 km/h = 0.1 km
+  if (Math.abs(tr.t.distanceKm - 0.1) > 1e-9) throw new Error('10 s gap distance ' + tr.t.distanceKm);
+  tr.feed('0D', 36, 40000);                          // 30 s gap: not counted
+  if (Math.abs(tr.t.distanceKm - 0.1) > 1e-9) throw new Error('30 s gap counted');
+  console.log('distance gap test passed');
+}

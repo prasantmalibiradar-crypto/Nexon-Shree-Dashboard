@@ -8,7 +8,9 @@
 // The result is multiplied by a calibration factor learned from full-tank fill-ups.
 
 export const FUEL_MODEL = { refTorqueNm: 260, efficiency: 0.38, lhvKJperKg: 42800, densityKgPerL: 0.835, idleLphFallback: 0.6 };
-export const DRIVING = { hardAccelMs2: 2.5, hardBrakeMs2: -3.0, highRpm: 3500, maxGapS: 5 };
+// maxGapS: longest gap for fuel/idle/events. maxDistGapS: distance still counts across a longer
+// gap (slow K-line polling can space speed readings out), using the average of the two speeds.
+export const DRIVING = { hardAccelMs2: 2.5, hardBrakeMs2: -3.0, highRpm: 3500, maxGapS: 5, maxDistGapS: 15 };
 
 // Litres per hour from rpm and torque %. Negative torque (engine braking, fuel cut) = 0.
 export function fuelRateLph(rpm, torquePct, factor = 1) {
@@ -49,9 +51,8 @@ export class TripTracker {
     const torque = ts - this.torqueTs < 8000 ? this.torque : null;
     if (this.last) {
       const dt = (ts - this.last.ts) / 1000;
+      if (dt > 0 && dt <= DRIVING.maxDistGapS) t.distanceKm += (((v + this.last.v) / 2) * dt) / 3600;
       if (dt > 0 && dt <= DRIVING.maxGapS) {
-        const vAvg = (v + this.last.v) / 2;
-        t.distanceKm += (vAvg * dt) / 3600;
         const raw = fuelRateLph(rpm, torque, 1);
         t.fuelLRaw += (raw * dt) / 3600;
         t.fuelL += (raw * this.factor * dt) / 3600;

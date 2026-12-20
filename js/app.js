@@ -651,14 +651,14 @@ const views = {
       <div class="btns"><a class="btn" href="#reports">Reports (day, week, month)</a></div>
       <div class="counts">
         <div class="count"><b>${trips.length}</b><span>trips</span></div>
-        <div class="count"><b>${tot.km.toFixed(0)}</b><span>km logged</span></div>
+        <div class="count"><b>${tot.km < 100 ? tot.km.toFixed(1) : tot.km.toFixed(0)}</b><span>km logged</span></div>
         <div class="count"><b>${tot.L > 0.05 ? (tot.km / tot.L).toFixed(1) : '—'}</b><span>km/L (est.)</span></div>
       </div>
       ${trips.length ? `<div class="card">${trips.map((x) => {
         const L = (x.fuelLRaw || 0) * f;
         return `<button class="triprow" data-trip="${esc(x.id)}">
           <span><b>${esc(new Date(x.start).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }))}</b><br>
-          <span class="hint">${x.distanceKm.toFixed(1)} km · ${Math.round((x.end - x.start) / 60000)} min · ${L.toFixed(2)} L · ${rupees(L * settings.dieselPricePerL)}</span></span>
+          <span class="hint">${x.distanceKm.toFixed(1)} km${x.gpsKm ? ` (GPS ${x.gpsKm.toFixed(1)})` : ''} · ${Math.round((x.end - x.start) / 60000)} min · ${L.toFixed(2)} L · ${rupees(L * settings.dieselPricePerL)}</span></span>
           <span class="eco" data-eco="${x.eco >= 80 ? 'good' : x.eco >= 60 ? 'ok' : 'poor'}">${x.eco}</span></button>`;
       }).join('')}</div>
       <div class="btns"><button id="b-tripcsv">Trips CSV</button></div>` : '<div class="card"><p>No trips yet. Go live and drive; each session with movement becomes a trip.</p></div>'}
