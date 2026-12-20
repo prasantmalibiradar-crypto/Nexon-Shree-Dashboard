@@ -3,11 +3,17 @@ import { checkCommand, SAFETY_SUMMARY } from './safety.js';
 import { loadSettings, saveSettings, POLLING, ADAPTER } from './config.js';
 import { Elm, Log, bluetoothSupport } from './ble.js';
 import { runAdapterTest } from './adaptertest.js';
+import { Poller, initForCar } from './poller.js';
+import { SUPPORTED_PIDS_MEASURED } from './profile.js';
 
 const log = new Log();
 const elm = new Elm(log);
 let steps = [];
 let report = loadLast();
+const poller = new Poller(elm, log);
+let wantLive = false;      // the user asked for live data; reconnect if it drops
+let liveMsg = '';
+let reconnecting = false;
 let busy = false;
 let wakeLock = null;
 
@@ -20,7 +26,11 @@ elm.onState = (st) => {
   connPill.className = 'pill ' + (st === 'connected' ? 'live' : st === 'connecting' ? 'stale' : 'off');
   if (st === 'connected' && settings.keepScreenOn && 'wakeLock' in navigator) navigator.wakeLock.request('screen').then((w) => (wakeLock = w)).catch(() => {});
   if (st === 'disconnected' && wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
-  if (location.hash === '#connect' || !location.hash) render();
+  if (st === 'disconnected') poller.stop('adapter disconnected');
+  if (st === 'disconnected' && wantLive && !reconnecting) autoReconnect();
+  const v = location.hash.slice(1) || 'live';
+  if (v === 'connect') render();
+  if (v === 'live') updateLiveHeader();
 };
 log.on((e) => {
   const box = document.getElementById('logbox');
@@ -33,7 +43,159 @@ const view = document.getElementById('view');
 let settings = loadSettings();
 let capFilter = 'all';
 
+// ---------- Live (Phase 5) ----------
+const fx = (d) => (v) => (v == null ? '—' : Number(v).toFixed(d));
+const pUnit = () => settings.pressureUnit === 'bar' ? 'bar' : 'kPa';
+const pConv = (kpa) => (settings.pressureUnit === 'bar' ? kpa / 100 : kpa);
+const TILES = [
+  { key: '0C', label: 'RPM', unit: 'rpm', fmt: fx(0), max: 5000, big: true },
+  { key: '0D', label: 'Speed', unit: 'km/h', fmt: fx(0), max: 160, big: true },
+  { key: '05', label: 'Coolant', unit: '°C', fmt: fx(0), max: 120, tone: (v) => (v < 60 ? 'cold' : v > 105 ? 'hot' : '') },
+  { key: '42', label: 'ECU voltage', unit: 'V', fmt: fx(2), tone: (v) => (v < 12.2 || v > 15 ? 'hot' : '') },
+  { key: 'BOOST', label: 'Boost', unit: pUnit, fmt: (v) => (v == null ? '—' : settings.pressureUnit === 'bar' ? (v / 100).toFixed(2) : Math.round(v)), note: 'MAP − baro', calc: true },
+  { key: '10', label: 'MAF', unit: 'g/s', fmt: fx(1), note: 'Under-reads (P1101)' },
+  { key: '23', label: 'Rail pressure', unit: 'bar', fmt: (v) => (v == null ? '—' : Math.round(v / 100)) },
+  { key: '04', label: 'Load', unit: '%', fmt: fx(0), max: 100 },
+  { key: '5A', label: 'Pedal', unit: '%', fmt: fx(0), max: 100 },
+  { key: '2C', label: 'EGR commanded', unit: '%', fmt: fx(0), max: 100 },
+  { key: '0F', label: 'Intake air', unit: '°C', fmt: fx(0) },
+  { key: '62', label: 'Torque', unit: '%', fmt: fx(0) },
+  { key: '0B', label: 'MAP', unit: pUnit, fmt: (v) => (v == null ? '—' : settings.pressureUnit === 'bar' ? (v / 100).toFixed(2) : Math.round(v)) },
+  { key: 'RV', label: 'Battery (adapter)', unit: 'V', fmt: fx(1) },
+];
+
+function supported() {
+  return report?.supportedPids?.length ? report.supportedPids : SUPPORTED_PIDS_MEASURED;
+}
+
+function tileValue(t) {
+  if (t.key === 'BOOST') {
+    const map = poller.latest['0B'], baro = poller.latest['33'];
+    if (!map?.ok || !baro?.ok) return { v: null, state: 'none' };
+    const st = poller.ageState('0B');
+    return { v: map.value - baro.value, state: st };
+  }
+  const r = poller.latest[t.key];
+  return { v: r?.ok ? r.value : null, state: poller.ageState(t.key) };
+}
+
+function updateLiveHeader() {
+  const el = document.getElementById('livestate');
+  if (!el) return;
+  const st = elm.state;
+  const set = (node, html) => { if (node && node.dataset.h !== html) { node.innerHTML = html; node.dataset.h = html; } };
+  set(el, st === 'connected' && poller.running
+    ? `<span class="pill live">Live</span> <span class="hint">${poller.engineOff() ? 'Engine off: polling slowed' : 'Polling ' + poller.plan.length + ' sensors'}</span>`
+    : reconnecting ? '<span class="pill stale">Reconnecting…</span>'
+    : st === 'connecting' ? '<span class="pill stale">Connecting…</span>'
+    : `<span class="pill off">Disconnected</span> <span class="hint">${esc(liveMsg)}</span>`);
+  set(document.getElementById('livebtns'), poller.running || reconnecting
+    ? '<button id="b-livestop">Stop</button>'
+    : `<button class="primary" id="b-live" ${bluetoothSupport().ok ? '' : 'disabled'}>Connect and go live</button>`);
+}
+
+function updateTiles() {
+  const now = Date.now();
+  for (const t of TILES) {
+    const el = document.getElementById('t-' + t.key);
+    if (!el) continue;
+    const { v, state } = tileValue(t);
+    el.dataset.state = state;
+    el.querySelector('.n').textContent = t.fmt(v);
+    const u = typeof t.unit === 'function' ? t.unit() : t.unit;
+    el.querySelector('.u').textContent = u;
+    el.querySelector('.s').textContent = state === 'stale' ? 'Stale' : state === 'none' ? '' : '';
+    const tone = v != null && t.tone ? t.tone(v) : '';
+    el.dataset.tone = tone;
+    const bar = el.querySelector('.bar i');
+    if (bar && t.max) bar.style.width = v == null ? '0%' : Math.max(0, Math.min(100, (v / t.max) * 100)) + '%';
+  }
+  const raw = document.getElementById('rawbody');
+  if (raw) {
+    raw.innerHTML = Object.entries(poller.latest).map(([k, r]) => `<tr><td>${esc(r.pid)}</td><td>${esc(r.name || '')}</td><td>${esc(r.raw)}</td><td>${r.ok ? esc(typeof r.value === 'number' ? Math.round(r.value * 100) / 100 : r.value) + ' ' + esc(r.unit) : esc(r.error || r.lastError || '')}</td><td>${((now - r.ts) / 1000).toFixed(1)} s</td></tr>`).join('');
+  }
+  const stats = document.getElementById('livestats');
+  if (stats && poller.stats.startedAt) {
+    const secs = (now - poller.stats.startedAt) / 1000;
+    stats.textContent = `${poller.stats.requests} requests, ${poller.stats.errors} errors, ${(poller.stats.requests / Math.max(1, secs)).toFixed(1)} per second`;
+  }
+}
+
+async function goLive() {
+  wantLive = true; liveMsg = '';
+  try {
+    if (!elm.device) {
+      // Re-use a device Chrome already allowed, if the browser supports it; else show the picker.
+      const known = navigator.bluetooth.getDevices ? (await navigator.bluetooth.getDevices().catch(() => [])) : [];
+      const dev = known.find((d) => /vlink/i.test(d.name || ''));
+      if (dev) { elm.device = dev; dev.addEventListener('gattserverdisconnected', () => elm.handleDrop()); log.add('info', `Re-using allowed device ${dev.name}`); }
+      else await elm.pick(false);
+    }
+    if (elm.state !== 'connected') await elm.connect();
+    updateLiveHeader();
+    await startPolling();
+  } catch (e) {
+    wantLive = false;
+    liveMsg = e.name === 'NotFoundError' ? 'No adapter chosen.' : e.message;
+    log.add('error', liveMsg);
+    if (elm.state === 'connecting') elm.setState('disconnected', liveMsg);
+    updateLiveHeader();
+  }
+}
+
+async function startPolling() {
+  await initForCar(elm, log);
+  poller.setSupported(supported());
+  updateLiveHeader();
+  poller.start().then(() => updateLiveHeader());
+}
+
+async function autoReconnect() {
+  reconnecting = true; updateLiveHeader();
+  const ok = await elm.reconnect();
+  if (ok && wantLive) {
+    try { await startPolling(); } catch (e) { liveMsg = e.message; }
+  } else if (!ok) {
+    liveMsg = 'Lost the adapter. Check the ignition, then tap Connect.';
+    wantLive = false;
+    if (elm.state !== 'disconnected') { elm.state = 'disconnected'; elm.onState('disconnected'); }
+  }
+  reconnecting = false; updateLiveHeader();
+}
+
+function stopLive() {
+  wantLive = false;
+  poller.stop();
+  elm.disconnect();
+  updateLiveHeader();
+}
+
+poller.on((e) => {
+  if (e.type === 'stopped') { updateLiveHeader(); return; }
+  if ((location.hash.slice(1) || 'live') === 'live') updateTiles();
+});
+setInterval(() => { if ((location.hash.slice(1) || 'live') === 'live') { updateTiles(); updateLiveHeader(); } }, 1000);
+
 const views = {
+  live() {
+    return `
+      <div class="livebar"><div id="livestate"></div><div id="livebtns" class="btns"></div></div>
+      <div class="tiles">
+        ${TILES.filter((t) => t.key === 'BOOST' ? supported().includes('0B') && supported().includes('33') : t.key === 'RV' || supported().includes(t.key)).map((t) => `
+          <div class="tile ${t.big ? 'big' : ''}" id="t-${t.key}" data-state="none">
+            <div class="l">${esc(t.label)} ${t.calc ? '<span class="tag calculated">Calc</span>' : ''}<span class="s"></span></div>
+            <div><b class="n">—</b> <span class="u"></span></div>
+            ${t.max ? '<div class="bar"><i></i></div>' : ''}
+            ${t.note ? `<div class="hint">${esc(t.note)}</div>` : ''}
+          </div>`).join('')}
+      </div>
+      <p class="hint" id="livestats"></p>
+      <details class="card"><summary><b>Raw data</b> (PID, raw reply, value, age)</summary>
+        <div class="scroll"><table class="raw"><thead><tr><th>PID</th><th>Name</th><th>Raw</th><th>Value</th><th>Age</th></tr></thead><tbody id="rawbody"></tbody></table></div>
+      </details>
+      <p class="hint">Grey values are stale (no fresh reading). Turn the phone sideways for the mount view.</p>`;
+  },
+
   connect() {
     const sup = bluetoothSupport();
     const st = elm.state;
@@ -189,8 +351,10 @@ const views = {
 
 function render() {
   let v = location.hash.slice(1);
-  if (!views[v]) v = 'connect';
-  view.innerHTML = views[v]();
+  if (v === 'expect') v = 'profile';
+  if (!views[v]) v = 'live';
+  view.innerHTML = v === 'profile' ? views.profile() + views.expect() : views[v]();
+  if (v === 'live') { updateLiveHeader(); updateTiles(); }
   document.querySelectorAll('.tabs a').forEach((a) => a.setAttribute('aria-current', a.dataset.v === v ? 'page' : 'false'));
   
 }
@@ -234,7 +398,9 @@ view.addEventListener('click', (e) => {
   const id = e.target.closest('button')?.id;
   if (id === 'b-conn') return doConnect(false);
   if (id === 'b-all') return doConnect(true);
-  if (id === 'b-test') return doTest();
+  if (id === 'b-test') { poller.stop('adapter test'); wantLive = false; return doTest(); }
+  if (id === 'b-live') return goLive();
+  if (id === 'b-livestop') return stopLive();
   if (id === 'b-stop') return elm.disconnect();
   if (id === 'b-copy') {
     navigator.clipboard.writeText(bundle()).then(() => (document.getElementById('copied').textContent = 'Copied. Paste it in the chat.'))

@@ -22,7 +22,10 @@ export const LABELS = {
   to_verify: { text: 'Expected, to verify', short: 'VERIFY' },
 };
 
-export const PROFILE_VERSION = 1;
+export const PROFILE_VERSION = 2;
+
+// Mode 01 PIDs this car reported as supported (adapter test, 20 Dec 2026).
+export const SUPPORTED_PIDS_MEASURED = '01 02 04 05 0B 0C 0D 0F 10 1C 1F 21 23 2C 30 31 33 41 42 49 4A 4D 4E 51 5A 5D 62 69 70 71 92'.split(' ');
 
 export const VEHICLE = {
   make: 'Tata',
