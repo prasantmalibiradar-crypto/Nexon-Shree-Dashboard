@@ -437,6 +437,9 @@ function kidCardHtml(c) {
       <p class="ksub"><b>Go pedal</b> <span class="kpd">—</span></p><div class="kmeter kpdbar" role="meter" aria-label="Go pedal" aria-valuemin="0" aria-valuemax="100"><i></i></div>`
       : c.bar !== undefined && ['speed', 'rpm', 'temp', 'volt'].includes(c.id) ? `<div class="kmeter" role="meter" aria-label="${esc(c.title)}" aria-valuemin="0" aria-valuemax="100"><i></i></div>` : ''}
     ${c.id === 'trip' || c.id === 'stars' ? '<p class="kstars" aria-hidden="true"></p>' : ''}
+    ${c.id === 'trip' ? `<div class="kmap" id="kmap"></div>
+      <a class="kbtn" id="knav" href="https://www.google.com/maps/dir/?api=1&travelmode=driving" target="_blank" rel="noopener">Navigate with Google Maps</a>
+      <p class="hint">For the grown-up driver: set the route before you drive.</p>` : ''}
     ${c.id === 'stars' ? '<ul class="kbadges"></ul><p class="hint">This is not a safety rating.</p>' : ''}
     <p class="kstatus"><span class="kshape"></span> <span class="kword"></span></p>
     <details class="kwhy"><summary>Why?</summary><p></p></details>
@@ -486,7 +489,29 @@ function updateKids() {
       lastStars = c.value;
     }
   }
+  updateKidMap();
   if (Date.now() - factTs > 20000) { factTs = Date.now(); factIdx = (factIdx + 1) % FUN_FACTS.length; set(document.getElementById('kfact'), 'textContent', FUN_FACTS[factIdx]); }
+}
+
+// Google map of where the car is now (from this trip's GPS), redrawn only after a 50 m move.
+// The map loads from Google only while Kids mode is open and GPS trips are on.
+let kidMapAt = null;
+function updateKidMap() {
+  const box = document.getElementById('kmap');
+  if (!box) return;
+  const pts = tracker?.t?.gps || [];
+  const last = pts[pts.length - 1];
+  if (!last) {
+    if (box.dataset.state !== 'none') { box.dataset.state = 'none'; box.innerHTML = `<p class="hint">${settings.gpsTrips ? 'The map shows once the phone finds GPS during a trip.' : 'Turn on “Record trips with GPS” in Settings to see the map.'}</p>`; kidMapAt = null; }
+    return;
+  }
+  const [lat, lng] = last;
+  const moved = !kidMapAt || Math.hypot((lat - kidMapAt[0]) * 111000, (lng - kidMapAt[1]) * 111000 * Math.cos(lat * Math.PI / 180)) > 50;
+  const nav = document.getElementById('knav');
+  if (nav) nav.href = `https://www.google.com/maps/dir/?api=1&origin=${lat.toFixed(5)},${lng.toFixed(5)}&travelmode=driving`;
+  if (!moved && box.dataset.state === 'map') return;
+  kidMapAt = [lat, lng]; box.dataset.state = 'map';
+  box.innerHTML = `<iframe title="Google map of where the car is now" loading="lazy" referrerpolicy="no-referrer-when-downgrade" src="https://maps.google.com/maps?q=${lat.toFixed(5)},${lng.toFixed(5)}&z=15&output=embed"></iframe>`;
 }
 
 // One soft two-note chime, only when sound is on and the car is not moving. Never an alarm.

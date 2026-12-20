@@ -260,3 +260,10 @@ body.paused .nexy-body { animation-play-state: paused; }
 .kbadge[hidden] { display: none; }
 body.kidsmode main { max-width: 1240px; }
 .kcard.st-stale { opacity: .88; }
+
+/* Kids header: solid, so cards never show through it when scrolling. */
+body.kidsmode .top { background: #fff; box-shadow: 0 2px 10px rgba(29,43,79,.10); }
+.kmap { margin: 10px 0; border-radius: 16px; overflow: hidden; background: var(--k-soft); }
+.kmap iframe { display: block; width: 100%; height: 220px; border: 0; }
+.kmap .hint { padding: 12px; margin: 0; }
+.kbtn { display: flex; align-items: center; justify-content: center; min-height: 60px; border-radius: 999px; background: var(--k-sky); color: #0b2540; font-weight: 800; font-size: 18px; text-decoration: none; margin: 8px 0 4px; }
