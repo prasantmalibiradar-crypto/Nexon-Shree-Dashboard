@@ -775,7 +775,7 @@ const views = {
       <h2>Ask</h2>
       <form class="card" id="askform">
         <label for="askq">Ask about your car</label>
-        <div class="tester askrow"><input id="askq" placeholder="e.g. Why is my mileage low?" autocomplete="off" enterkeyhint="send">
+        <div class="tester askrow"><input id="askq" type="text" placeholder="e.g. Why is my mileage low?" autocomplete="on" autocorrect="on" autocapitalize="sentences" spellcheck="true" enterkeyhint="send">
         <button class="primary" type="submit" ${askBusy ? 'disabled' : ''}>${askBusy ? 'Checking…' : 'Ask'}</button></div>
         <div class="filters" style="margin-top:10px">${QUICK.map((q) => `<button type="button" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>
         <p class="hint">Answers come only from data this app collected. ${ai.enabled && ai.apiKey ? 'Cloud AI is on (Settings).' : 'Rule-based, works offline. Cloud AI is optional in Settings.'} The app never clears codes or changes ECU settings.</p>
@@ -1103,5 +1103,13 @@ store.open().then(async () => {
   render();
 }).catch((e) => { storageOk = false; log.add('warn', `Storage unavailable: ${e.message}`); });
 // Offline support when hosted on its own HTTPS address (blocked inside claude.ai, which is fine).
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  // When a new release takes over, reload once so the new look and code show at once.
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hadController && !reloaded && !(poller && poller.running)) { reloaded = true; location.reload(); }
+  });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => reg.update()).catch(() => {});
+}
 render();
