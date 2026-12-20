@@ -1,0 +1,24 @@
+import assert from 'node:assert/strict';
+import { newShareIds, cleanDbUrl, seal, open, snapshot, publish, shareLink } from '../js/share.js';
+
+const { id, key } = newShareIds();
+assert.ok(id.length >= 22, 'id long enough for the rules'); assert.match(id, /^[A-Za-z0-9_-]+$/);
+const T = Date.now();
+const snap = snapshot({ latest: { '0D': { ok: true, value: 42, ts: T }, '0C': { ok: true, value: 1800.4, ts: T }, '05': { ok: false }, '42': { ok: true, value: 14.2, ts: T - 60000 } }, tracker: { t: { distanceKm: 3.14159, fuelL: 0.2, start: 0, end: 600000, gps: [[15.1, 75.2, 5, 40]] } }, health: { stored: ['P1101'], pending: [], mil: false }, conn: 'connected', name: 'Prasant' });
+assert.equal(snap.speed, 42); assert.equal(snap.rpm, 1800); assert.equal(snap.coolant, null, 'missing reading stays missing'); assert.equal(snap.volt, null, 'old reading is not shared');
+assert.deepEqual(snap.trip, { km: 3.1, min: 10, fuelL: 0.2 }); assert.equal(snap.worry, false, 'old stored code is not a worry');
+assert.deepEqual(snap.pos, { lat: 15.1, lng: 75.2, ts: 5 });
+const v = await seal(snap, key);
+assert.ok(!v.includes('Prasant') && !v.includes('15.1'), 'nothing readable in what is stored');
+assert.deepEqual(await open(v, key), snap);
+await assert.rejects(open(v, newShareIds().key), 'wrong key cannot read');
+assert.equal(cleanDbUrl('https://abc-default-rtdb.asia-southeast1.firebasedatabase.app/'), 'https://abc-default-rtdb.asia-southeast1.firebasedatabase.app');
+assert.equal(cleanDbUrl('https://abc-default-rtdb.firebaseio.com'), 'https://abc-default-rtdb.firebaseio.com');
+assert.equal(cleanDbUrl('https://evil.example.com'), null);
+let sent = null;
+await publish('https://x.firebaseio.com', id, key, snap, async (url, o) => { sent = { url, o }; return { ok: true }; });
+assert.equal(sent.url, `https://x.firebaseio.com/live/${id}.json`); assert.equal(sent.o.method, 'PUT');
+assert.ok(JSON.parse(sent.o.body).v.includes('.'));
+await assert.rejects(publish('https://x.firebaseio.com', id, key, snap, async () => ({ ok: false, status: 401 })), /rules/);
+assert.match(shareLink('https://a.github.io/B/', 'https://x.firebaseio.com', id, key), new RegExp(`watch\\.html\\?db=x\\.firebaseio\\.com#${id}\\.`));
+console.log('share tests passed');

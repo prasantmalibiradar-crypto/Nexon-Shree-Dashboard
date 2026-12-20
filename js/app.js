@@ -12,6 +12,7 @@ import { analyze, answer, askCloud, QUICK, TOPICS } from './assistant.js';
 import { buildReport, reportCsv, shift, KINDS as REPORT_KINDS } from './reports.js';
 import { buildKids, mascotSvg, ICONS, shapeSvg, FUN_FACTS, LEVELS } from './kids.js';
 import { DEFAULT_SETTINGS } from './config.js';
+import { newShareIds, cleanDbUrl, shareLink, snapshot, publish, unpublish, RULES as SHARE_RULES } from './share.js';
 
 // ---------- Trips and fuel (Phase 7/8) ----------
 let tracker = null;
@@ -514,6 +515,61 @@ function updateKidMap() {
   box.innerHTML = `<iframe title="Google map of where the car is now" loading="lazy" referrerpolicy="no-referrer-when-downgrade" src="https://maps.google.com/maps?q=${lat.toFixed(5)},${lng.toFixed(5)}&z=15&output=embed"></iframe>`;
 }
 
+// ---------- Live share (family can watch from anywhere) ----------
+const shareCfg = () => ({ ...DEFAULT_SETTINGS.share, ...(settings.share || {}) });
+let shareMsg = '', shareLast = 0, shareBusy = false;
+const shareBase = () => location.href.split('#')[0].split('?')[0].replace(/[^/]*$/, '');
+const myShareLink = () => { const c = shareCfg(); return c.db && c.id ? shareLink(shareBase(), c.db, c.id, c.key) : ''; };
+async function shareTick(force = false) {
+  const c = shareCfg();
+  if (!c.on || !c.db || !c.id || shareBusy) return;
+  const st = reconnecting ? 'reconnecting' : elm.state;
+  const every = st === 'connected' ? 5000 : 30000;
+  if (!force && Date.now() - shareLast < every) return;
+  shareBusy = true;
+  try {
+    await publish(c.db, c.id, c.key, snapshot({ latest: poller.latest, tracker, health, conn: st, name: c.name }));
+    shareLast = Date.now(); shareMsg = `Sharing. Last sent ${new Date(shareLast).toLocaleTimeString()}.`;
+  } catch (e) { shareMsg = 'Not sent: ' + (navigator.onLine === false ? 'no internet.' : e.message); shareLast = Date.now(); }
+  shareBusy = false;
+  const m = document.getElementById('sharemsg'); if (m) m.textContent = shareMsg;
+  updateSharePill();
+}
+setInterval(() => shareTick(), 1000);
+function updateSharePill() {
+  const p = document.getElementById('sharepill');
+  if (p) p.hidden = !shareCfg().on;
+}
+function sharePrefs() {
+  const c = shareCfg();
+  const link = myShareLink();
+  return `<form class="card" id="shareform">
+    <h3>Live share link</h3>
+    <p>Lets family in another city watch the car live (speed, engine, battery, trip, map) on a web page, with no app or login. Your phone sends a small encrypted update every 5 seconds while you are connected. Tell anyone driving with you that sharing is on.</p>
+    <label for="sdb">Your Firebase database URL <span class="hint">one-time setup, see below</span></label>
+    <input id="sdb" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://your-project-default-rtdb.asia-southeast1.firebasedatabase.app" value="${esc(c.db)}">
+    <label for="sname">Name shown to viewers <span class="hint">optional</span></label>
+    <input id="sname" maxlength="20" value="${esc(c.name)}" autocomplete="off">
+    <div class="btns"><button class="primary" type="submit">${c.on ? 'Save' : 'Save and start sharing'}</button>${c.on ? '<button type="button" id="b-sharestop">Stop sharing</button>' : ''}</div>
+    <p class="saved" id="sharemsg" role="status">${esc(shareMsg)}</p>
+    ${link ? `<label for="slink">Share link</label><input id="slink" readonly value="${esc(link)}">
+      <div class="btns"><button type="button" id="b-sharesend">Send link</button><button type="button" id="b-sharenew">New link (old one stops working)</button></div>
+      <p class="hint">Anyone with this link can watch while sharing is on. Keep it private.</p>` : ''}
+    <details><summary>One-time setup (about 10 minutes)</summary>
+      <ol>
+        <li>Open <a href="https://console.firebase.google.com/" target="_blank" rel="noopener">console.firebase.google.com</a> and sign in with your Google account.</li>
+        <li>Create a project (any name, Google Analytics off).</li>
+        <li>Build › Realtime Database › Create database › location Singapore (asia-southeast1) › Start in <b>locked mode</b>.</li>
+        <li>Open the Rules tab, replace everything with the rules below, and Publish.</li>
+        <li>Copy the database URL shown at the top of the Data tab and paste it above.</li>
+      </ol>
+      <textarea id="srules" readonly rows="14" style="width:100%;font-family:monospace;font-size:13px">${esc(SHARE_RULES)}</textarea>
+      <button type="button" id="b-copyrules">Copy rules</button>
+      <p class="hint">Free plan (Spark): no card needed. Only the encrypted summary is stored; the key is only in your link.</p>
+    </details>
+  </form>`;
+}
+
 // One soft two-note chime, only when sound is on and the car is not moving. Never an alarm.
 let actx = null;
 function chime() {
@@ -1004,6 +1060,7 @@ const views = {
         <div class="saved" id="saved" role="status"></div>
       </form>
       ${dataCard()}
+      ${sharePrefs()}
       ${kidsPrefs()}
       <form class="card" id="aiform">
         <h3>Cloud AI (optional)</h3>
@@ -1135,6 +1192,7 @@ function render() {
     : views[v]();
   if (v === 'live') { updateLiveHeader(); updateTiles(); }
   document.querySelectorAll('.tabs a').forEach((a) => a.setAttribute('aria-current', a.dataset.v === tabV ? 'page' : 'false'));
+  updateSharePill();
   
 }
 
@@ -1181,6 +1239,10 @@ view.addEventListener('click', (e) => {
   if (id === 'b-test') { poller.stop('adapter test'); wantLive = false; return doTest(); }
   if (id === 'b-live') return goLive();
   if (id === 'b-health') return doHealth();
+  if (id === 'b-sharestop') { const c = shareCfg(); settings = { ...settings, share: { ...c, on: false } }; saveSettings(settings); unpublish(c.db, c.id); shareMsg = 'Sharing stopped. Viewers see "Sharing has stopped".'; updateSharePill(); render(); return; }
+  if (id === 'b-sharenew') { const c = shareCfg(); unpublish(c.db, c.id); settings = { ...settings, share: { ...c, ...newShareIds() } }; saveSettings(settings); shareMsg = 'New link made. Send it again to your viewers.'; render(); shareTick(true); return; }
+  if (id === 'b-sharesend') { const l = myShareLink(); if (navigator.share) navigator.share({ title: "Shree's Board live", text: 'Watch the car live', url: l }).catch(() => {}); else navigator.clipboard?.writeText(l).then(() => { shareMsg = 'Link copied.'; document.getElementById('sharemsg').textContent = shareMsg; }); return; }
+  if (id === 'b-copyrules') { navigator.clipboard?.writeText(SHARE_RULES).then(() => { e.target.textContent = 'Copied'; }); return; }
   if (id === 'b-gatecancel') { gateStep = null; gateMsg = ''; render(); return; }
   const aq = e.target.closest('[data-q]');
   if (aq) return ask(aq.dataset.q);
@@ -1273,6 +1335,15 @@ view.addEventListener('submit', (e) => {
     const odo = parseFloat(document.getElementById('pinodo')?.value);
     if (p1 === kidsCfg().pin || (Number.isFinite(odo) && settings.odometerKm && Math.round(odo) === Math.round(settings.odometerKm))) { setMode('grownup'); return; }
     gateMsg = 'That is not the PIN.'; render(); return;
+  }
+  if (e.target.id === 'shareform') {
+    const db = cleanDbUrl(document.getElementById('sdb').value);
+    if (!db) { document.getElementById('sharemsg').textContent = 'That is not a Firebase database URL. It ends in firebaseio.com or firebasedatabase.app.'; return; }
+    const c = shareCfg();
+    const ids = c.id && c.key && c.db === db ? {} : newShareIds();
+    settings = { ...settings, share: { ...c, ...ids, db, name: document.getElementById('sname').value.trim().slice(0, 20), on: true } };
+    saveSettings(settings); shareMsg = 'Sharing is on. Sending a first update…'; render(); updateSharePill(); shareTick(true);
+    return;
   }
   if (e.target.id === 'kform') {
     const g = (id) => document.getElementById(id);

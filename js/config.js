@@ -18,6 +18,7 @@ export const DEFAULT_SETTINGS = {
   fuelFactor: 1,             // learned from full-tank fill-ups
   cloudAi: { enabled: false, apiKey: '' },
   pucValidUntil: '2026-01-27', // from the PUC certificate photo (20 Dec 2026); edit in Settings
+  share: { db: '', on: false, id: '', key: '', name: '' }, // live share link (Firebase, owner's own)
   kids: { mode: 'grownup', childName: '', ageGroup: '6-8', mascotName: 'Nexy', sound: false, gate: true, pin: '' },
 };
 

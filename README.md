@@ -119,3 +119,15 @@ To change a limit, edit `KID_LIMITS`. Don't put numbers in the mascot code. The 
 3. Add a test in `tests/kids.test.mjs`.
 
 The screen picks up the new card on its own.
+
+## Live share link
+
+Settings > **Live share link** lets family watch the car live from any city on `watch.html`, with no app or login. While you're connected, your phone sends a small summary to **your own** Firebase Realtime Database (free plan): every 5 seconds while connected, and every 30 seconds when not.
+
+- **What's sent:** speed, RPM, coolant, voltage, load, this trip's distance, time and fuel (estimates), the last GPS point, and whether there is a new pending code or the warning light is on. Only readings under 30 seconds old are sent.
+- **Privacy:** the summary is encrypted in the browser (AES-GCM, 256-bit). The key lives only in the link's `#fragment`, which browsers never send to a server, so Firebase stores only ciphertext. Anyone who has the link can watch, so keep it private. **New link** makes the old one stop working.
+- **Database rules:** Settings shows them, and `js/share.js` holds them in `RULES`. Only `/live/<24-character id>` can be read or written, and nothing can be listed.
+- **Limits:**
+  - Sharing works only while the app is open and connected. Android pauses it in the background.
+  - Anyone holding the link could also overwrite the summary, but without the key they can't make it readable.
+- **Driver notice:** tell anyone driving that sharing is on.
