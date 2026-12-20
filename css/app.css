@@ -169,3 +169,18 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
 .aibox { border: 1px solid var(--blue); border-radius: 10px; padding: 10px; margin: 10px 0; }
 .aitext { white-space: pre-wrap; }
 .askrow input { font-family: inherit; text-transform: none; letter-spacing: 0; }
+
+/* Reports (Phase 11) */
+.seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 8px 0; }
+.seg button[aria-pressed="true"] { background: var(--blue); color: #0b0f14; border-color: var(--blue); }
+.periodnav { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 0 12px; }
+.periodnav b { font-size: 18px; text-align: center; flex: 1; }
+.periodnav button { min-width: 56px; }
+.kmbar { display: inline-block; height: 10px; background: var(--blue); border-radius: 3px; margin-right: 6px; vertical-align: middle; }
+@media print {
+  :root { color-scheme: light; --bg: #fff; --panel: #fff; --ink: #000; --dim: #444; --line: #bbb; }
+  body { background: #fff; color: #000; padding: 0 !important; }
+  .tabs, .warn, .noprint, header .status { display: none !important; }
+  .card { border: 1px solid #bbb; break-inside: avoid; }
+  .kmbar { background: #333; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}

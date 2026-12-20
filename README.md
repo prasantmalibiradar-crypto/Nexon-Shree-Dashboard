@@ -14,7 +14,8 @@ A **read-only** OBD2 dashboard for a 2018 Tata Nexon XZ 1.5 Revotorq diesel (BS4
 | 7–8 Dashboard, trips, fuel | Done in simulation; waiting for a real drive |
 | 9 Health | Passed in the car (MIL off, stored P1101) |
 | 10 Assistant | Done: rule-based Ask tab (`js/assistant.js`), optional cloud AI with your own key |
-| 11–12 | Not started |
+| 11 Reports | Done: daily, weekly, monthly reports (`js/reports.js`), CSV, PDF via Save as PDF |
+| 12 | Not started |
 
 ## Safety
 

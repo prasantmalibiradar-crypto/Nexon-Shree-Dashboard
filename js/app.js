@@ -9,6 +9,7 @@ import { Store, telemetryCsv, toCsv } from './db.js';
 import { readHealth, explain, diffCodes } from './health.js';
 import { TripTracker, learnGears, gearFor, calibrate, FUEL_MODEL } from './analytics.js';
 import { analyze, answer, askCloud, QUICK, TOPICS } from './assistant.js';
+import { buildReport, reportCsv, shift, KINDS as REPORT_KINDS } from './reports.js';
 
 // ---------- Trips and fuel (Phase 7/8) ----------
 let tracker = null;
@@ -23,6 +24,17 @@ let carReady = false;   // adapter initialised for this car since the last conne
 const fuelFactor = () => settings.fuelFactor || 1;
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const idleRaw = (t) => t.idleFuelLRaw ?? ((t.fuelL > 0 && t.fuelLRaw) ? (t.idleFuelL || 0) * t.fuelLRaw / t.fuelL : (t.idleFuelL || 0));
+// ---------- Reports (Phase 11) ----------
+let repKind = 'week', repAnchor = Date.now(), repData = null;
+async function loadReportData() {
+  if (!storageOk) return;
+  await store.flush().catch(() => {});
+  const [trips, sessions, fillups, healths] = await Promise.all(['trips', 'sessions', 'fillups', 'dtcs'].map((x) => store.all(x).catch(() => [])));
+  repData = { trips, sessions, fillups, healths };
+  if (location.hash === '#reports') render();
+}
+const fmt = (x, d = 1) => (x == null || !Number.isFinite(x) ? '\u2014' : x.toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d }));
+
 // ---------- Assistant (Phase 10) ----------
 let askLog = [];          // [{q, res, ts, cloud: {state, text, error}}] newest first
 let askBusy = false;
@@ -427,6 +439,7 @@ const views = {
     const tot = trips.reduce((a, x) => ({ km: a.km + x.distanceKm, L: a.L + (x.fuelLRaw || 0) * f }), { km: 0, L: 0 });
     return `
       <h2>Trips</h2>
+      <div class="btns"><a class="btn" href="#reports">Reports (day, week, month)</a></div>
       <div class="counts">
         <div class="count"><b>${trips.length}</b><span>trips</span></div>
         <div class="count"><b>${tot.km.toFixed(0)}</b><span>km logged</span></div>
@@ -662,6 +675,45 @@ const views = {
       </div>`;
   },
 
+  reports() {
+    if (!storageOk) return '<h2>Reports</h2><div class="card alert">Storage unavailable, so there is nothing to report.</div>';
+    if (!repData) { loadReportData(); return '<h2>Reports</h2><p class="hint">Loading…</p>'; }
+    const r = buildReport({ kind: repKind, anchor: repAnchor, ...repData, settings });
+    const t = r.totals;
+    const atNow = Date.now() >= r.from && Date.now() < r.to;
+    const facts = [
+      ['Trips', `${t.trips} · moving ${Math.round(t.driveMin)} min · idle ${Math.round(t.idleMin)} min`],
+      ['Distance', `${fmt(t.km)} km (OBD)${t.gpsKm ? ` · ${fmt(t.gpsKm)} km (GPS)` : ''}`],
+      ['Fuel (est.)', `${fmt(t.fuelL, 2)} L · ${rupees(t.rupees)} · idling ${fmt(t.idleL, 2)} L`],
+      ['Economy (est.)', t.kmL ? `${fmt(t.kmL)} km/L · ${rupees(t.rupeesPerKm * 100)} per 100 km` : '\u2014'],
+      ['Engine on', `${fmt(t.engineH, 1)} h (app connected)`],
+      ['Driving', `${plural(t.hardAccel, 'hard acceleration')} · ${plural(t.hardBrake, 'hard brake')} · ${Math.round(t.highRpmMin)} min above 3500 rpm · ${Math.round(t.overspeedMin)} min above ${settings.overspeedKmh || 100} km/h${t.maxSpeed != null ? ` · max ${Math.round(t.maxSpeed)} km/h` : ''}`],
+      ['Eco score', t.eco != null ? `${t.eco} / 100` : '\u2014'],
+      ['Fill-ups', r.fillups.length ? `${r.fillups.length} · ${fmt(t.fillL, 2)} L · ${rupees(t.fillRupees)}` : 'None logged'],
+      ['Fault codes', r.codes.last ? `${r.codes.last.stored.join(', ') || 'none stored'}${r.codes.last.pending.length ? ` · pending ${r.codes.last.pending.join(', ')}` : ''} · light ${r.codes.last.mil ? 'ON' : 'OFF'} (${plural(r.codes.reads, 'read')})` : 'Not read in this period'],
+    ];
+    const maxKm = Math.max(1, ...r.days.map((d) => d.km));
+    return `
+      <h2>${REPORT_KINDS[repKind]} report</h2>
+      <div class="seg noprint">${Object.entries(REPORT_KINDS).map(([k, v]) => `<button data-rk="${k}" aria-pressed="${k === repKind}">${v.replace('ly', '').replace('Dai', 'Day')}</button>`).join('')}</div>
+      <div class="periodnav"><button id="b-rprev" class="noprint" aria-label="Previous">\u2190</button><b>${esc(r.label)}</b><button id="b-rnext" class="noprint" aria-label="Next" ${atNow ? 'disabled' : ''}>\u2192</button></div>
+      <div class="counts">
+        <div class="count"><b>${fmt(t.km, 0)}</b><span>km</span></div>
+        <div class="count"><b>${t.kmL ? fmt(t.kmL) : '\u2014'}</b><span>km/L (est.)</span></div>
+        <div class="count"><b>${rupees(t.rupees)}</b><span>fuel (est.)</span></div>
+      </div>
+      <div class="card facts">${facts.map(([k, v]) => `<div class="fact"><div class="k">${k}</div><div>${esc(v)}</div></div>`).join('')}</div>
+      ${r.days.length ? `<div class="card"><h3>By day</h3><table class="raw days"><thead><tr><th>Day</th><th>km</th><th>L (est.)</th><th>₹ (est.)</th><th>km/L</th></tr></thead><tbody>
+        ${r.days.filter((d) => repKind === 'week' || d.trips).map((d) => `<tr><td>${esc(d.label)}</td><td><span class="kmbar" style="width:${Math.round((d.km / maxKm) * 60)}px"></span>${d.trips ? fmt(d.km) : '\u2014'}</td><td>${d.trips ? fmt(d.fuelL, 2) : ''}</td><td>${d.trips ? rupees(d.rupees) : ''}</td><td>${d.kmL ? fmt(d.kmL) : ''}</td></tr>`).join('') || '<tr><td colspan="5">No driving this month.</td></tr>'}
+      </tbody></table></div>` : ''}
+      ${r.trips.length ? `<div class="card"><h3>Trips</h3><table class="raw"><thead><tr><th>Start</th><th>km</th><th>min</th><th>L (est.)</th><th>Eco</th></tr></thead><tbody>
+        ${r.trips.map((x) => `<tr><td>${esc(new Date(x.start).toLocaleString([], repKind === 'day' ? { timeStyle: 'short' } : { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))}</td><td>${fmt(x.distanceKm)}</td><td>${Math.round((x.end - x.start) / 60000)}</td><td>${fmt(x.fuelEstL, 2)}</td><td>${x.eco ?? ''}</td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="card"><p>No trips in this period.</p></div>'}
+      <div class="btns noprint"><button id="b-repcsv">CSV</button><button id="b-reppdf">PDF</button></div>
+      <p class="hint">Fuel, ₹ and km/L are estimates from engine torque and rpm${r.calibrated ? `, calibrated from your fill-ups (×${r.factor})` : ', not calibrated yet (log two full-tank fill-ups)'}. Diesel at ₹${esc(r.price)}/L. Only drives with the app connected are counted. Tata Nexon XZ 2018 · 1.5 diesel · generated ${esc(new Date().toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }))}.</p>
+      <p class="hint noprint">PDF opens the print screen: choose <b>Save as PDF</b> as the printer.</p>`;
+  },
+
   ask() {
     const ai = settings.cloudAi || {};
     return `
@@ -818,12 +870,13 @@ const dataMsg = (t) => { const el = document.getElementById('datamsg'); if (el) 
 function render() {
   let v = location.hash.slice(1);
   if (v === 'expect') v = 'profile';
+  const tabV = v === 'reports' ? 'trips' : v;
   if (!views[v]) v = 'live';
   view.innerHTML = v === 'profile'
     ? views.profile() + `<div class="btns"><a class="btn" href="#connect">Adapter test</a><a class="btn" href="#safety">Safety guard</a></div>` + views.expect()
     : views[v]();
   if (v === 'live') { updateLiveHeader(); updateTiles(); }
-  document.querySelectorAll('.tabs a').forEach((a) => a.setAttribute('aria-current', a.dataset.v === v ? 'page' : 'false'));
+  document.querySelectorAll('.tabs a').forEach((a) => a.setAttribute('aria-current', a.dataset.v === tabV ? 'page' : 'false'));
   
 }
 
@@ -874,6 +927,11 @@ view.addEventListener('click', (e) => {
   if (aq) return ask(aq.dataset.q);
   const tr = e.target.closest('[data-trip]');
   if (tr) { selTrip = tr.dataset.trip; render(); window.scrollTo(0, 0); return; }
+  const rk = e.target.closest('[data-rk]');
+  if (rk) { repKind = rk.dataset.rk; render(); return; }
+  if (id === 'b-rprev' || id === 'b-rnext') { repAnchor = shift(repKind, repAnchor, id === 'b-rprev' ? -1 : 1); if (repAnchor > Date.now()) repAnchor = Date.now(); render(); return; }
+  if (id === 'b-repcsv') { const r = buildReport({ kind: repKind, anchor: repAnchor, ...repData, settings }); download(`nexon-${repKind}-report-${new Date(r.from).toISOString().slice(0, 10)}.csv`, reportCsv(r), 'text/csv'); return; }
+  if (id === 'b-reppdf') { const old = document.title; document.title = `Nexon ${repKind} report`; window.print(); document.title = old; return; }
   if (id === 'b-tripback') { selTrip = null; render(); return; }
   if (id === 'b-tripcsv') {
     const f = fuelFactor();
@@ -966,7 +1024,7 @@ view.addEventListener('submit', (e) => {
   }
 });
 
-addEventListener('hashchange', () => { if (location.hash === '#prefs') dataInfo = null; if (location.hash === '#trips' || location.hash === '#fuel') { tripCache = null; fillCache = null; } render(); });
+addEventListener('hashchange', () => { if (location.hash === '#prefs') dataInfo = null; if (location.hash === '#trips' || location.hash === '#fuel') { tripCache = null; fillCache = null; } if (location.hash === '#reports') repData = null; render(); });
 
 // Open storage, prune old data, and show the last saved values so history survives a restart.
 store.open().then(async () => {
