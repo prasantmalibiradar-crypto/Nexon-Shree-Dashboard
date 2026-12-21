@@ -215,10 +215,27 @@ const KEYS = {
 const CLEAR = /\b(clear|erase|reset|delete|remove|wipe)\b.*\b(codes?|dtc|faults?|light|mil|errors?)\b|\b(codes?|dtc|light)\b.*\b(clear|erase|reset|off)\b/i;
 const TAMPER = /\b(remap|re-?map|tun(e|ing)|chip|flash|reprogram|program(me)?|disable|delete|bypass|egr (off|block|delete)|dpf (off|delete)|immobili[sz]er|coding|code a key|speed limit(er)?)\b/i;
 const SAFETY_SYMPTOM = /\b(airbag|abs|steering|eps|brakes? (fail|soft|spong|nois|pedal)|smoke|burning|fire|leak|overheat)/i;
+// Kannada questions typed on the kn/ page. Kannada letters are not "word" characters for \b,
+// so these match word stems anywhere. Zero-width joiners are removed before matching.
+const KN_KEYS = {
+  codes: /ಕೋಡ್|ದೋಷ|ಎಂಜಿನ್ ಲೈಟ್|ಚೆಕ್ ?ಎಂಜಿನ್|ಎಚ್ಚರಿಕೆ ದೀಪ|ಎರರ್/,
+  battery: /ಬ್ಯಾಟರಿ|ಚಾರ್ಜ್|ಆಲ್ಟರ್ನೇಟರ್|ವೋಲ್ಟ್|ಸ್ಟಾರ್ಟ್/,
+  coolant: /ತಾಪ|ಬಿಸಿ|ಕೂಲಂಟ್|ಥರ್ಮೋಸ್ಟಾಟ್|ತಣ್ಣ|ಹೀಟ್/,
+  airflow: /ಗಾಳಿ|ಏರ್ ?ಫಿಲ್ಟರ್|ಇಂಟೇಕ್|ಹೊಗೆ|ಎಂಎಎಫ್/,
+  boost: /ಟರ್ಬೊ|ಟರ್ಬೋ|ಬೂಸ್ಟ್|ಪಿಕ್ ?ಅಪ್|ಶಕ್ತಿ|ಪವರ್|ನಿಧಾನ|ದುರ್ಬಲ|ವೇಗವರ್ಧ/,
+  rail: /ರೈಲ್|ಇಂಧನ ಒತ್ತಡ|ಇಂಜೆಕ್ಟರ್|ಫ್ಯೂಯಲ್ ಪಂಪ್|ನಿಂತುಹೋಗ/,
+  economy: /ಮೈಲೇಜ್|ಇಂಧನ|ಡೀಸೆಲ್|ಖರ್ಚು|ಸರಾಸರಿ|ರೇಂಜ್|ಬಳಕೆ/,
+  driving: /ಚಾಲನೆ|ಓಡಿಸ|ಡ್ರೈವ್|ಅಂಕ|ಐಡಲ್|ಗೇರ್/,
+};
+const KN_OVERALL = /ಸರಿಯಾಗಿದೆ|ಆರೋಗ್ಯ|ಸಮಸ್ಯೆ|ಪರಿಶೀಲ|ಸ್ಥಿತಿ|ಹೇಗಿದೆ|ಚೆನ್ನಾಗಿ/;
+const KN_CLEAR = /(ಅಳಿಸ|ತೆಗೆ|ರೀಸೆಟ್|ಕ್ಲಿಯರ್).*(ಕೋಡ್|ದೋಷ|ಲೈಟ್)|(ಕೋಡ್|ದೋಷ|ಲೈಟ್).*(ಅಳಿಸ|ತೆಗೆ|ರೀಸೆಟ್|ಕ್ಲಿಯರ್|ಆಫ್ ಮಾಡ)/;
+const KN_TAMPER = /ರೀಮ್ಯಾಪ್|ಟ್ಯೂನ್|ಚಿಪ್|ಫ್ಲ್ಯಾಶ್|ಪ್ರೋಗ್ರಾಮ್|ನಿಷ್ಕ್ರಿಯ|ಬೈಪಾಸ್|ಇಮೊಬಿಲೈಸರ್|ವೇಗ ಮಿತಿ/;
+const KN_SAFETY = /ಏರ್ ?ಬ್ಯಾಗ್|ಸ್ಟೀರಿಂಗ್|ಬ್ರೇಕ್ .*(ವಿಫಲ|ಮೆತ್ತ|ಶಬ್ದ|ಕೆಲಸ ಮಾಡುತ್ತಿಲ್ಲ)|ಹೊಗೆ|ಸುಡು|ಬೆಂಕಿ|ಸೋರಿಕೆ|ಅತಿ ?ಬಿಸಿ|ಅತಿಯಾಗಿ ಬಿಸಿ/;
+const kn = (q) => String(q).replace(/[\u200c\u200d]/g, '');
 
 export function topicsFor(q) {
-  const t = Object.entries(KEYS).filter(([, re]) => re.test(q)).map(([k]) => k);
-  if (/\b(ok|okay|healthy|health|fine|problem|issue|check|status|summary|overall)\b/i.test(q) && !t.length) return Object.keys(TOPICS);
+  const t = Object.entries(KEYS).filter(([k, re]) => re.test(q) || KN_KEYS[k].test(kn(q))).map(([k]) => k);
+  if ((/\b(ok|okay|healthy|health|fine|problem|issue|check|status|summary|overall)\b/i.test(q) || KN_OVERALL.test(kn(q))) && !t.length) return Object.keys(TOPICS);
   if (t.includes('economy')) for (const k of ['driving', 'airflow', 'coolant']) if (!t.includes(k)) t.push(k);
   return t;
 }
@@ -226,13 +243,14 @@ export function topicsFor(q) {
 export function answer(q, findings) {
   const text = String(q || '').trim();
   const res = { q: text, notes: [], groups: { confirmed: [], possible: [], unknown: [], ok: [] }, matched: true };
-  if (CLEAR.test(text)) {
+  const isClear = CLEAR.test(text) || KN_CLEAR.test(kn(text));
+  if (isClear) {
     res.notes.push('This app never clears codes. Clearing only hides a fault, resets the readiness monitors, and loses the freeze frame a mechanic needs. Fix the cause first; a Tata service centre clears codes after the repair.');
   }
-  if (TAMPER.test(text) && !CLEAR.test(text)) {
+  if ((TAMPER.test(text) || KN_TAMPER.test(kn(text))) && !isClear) {
     res.notes.push('This app is read-only. It does not change ECU settings, remap, disable EGR/DPF, or touch the immobiliser, ABS, airbags or steering. Ask a Tata service centre for anything that changes the car\u2019s software.');
   }
-  if (SAFETY_SYMPTOM.test(text)) res.notes.push('That sounds safety-related. Please get it checked at a Tata service centre before driving far.');
+  if (SAFETY_SYMPTOM.test(text) || KN_SAFETY.test(kn(text))) res.notes.push('That sounds safety-related. Please get it checked at a Tata service centre before driving far.');
   const codes = [...new Set((text.match(/\b[pPcCbBuU][0-3][0-9a-fA-F]{3}\b/g) || []).map((c) => c.toUpperCase()))];
   for (const c of codes) {
     const inData = findings.some((f) => f.code === c);

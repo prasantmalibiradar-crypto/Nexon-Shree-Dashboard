@@ -131,3 +131,13 @@ Settings > **Live share link** lets family watch the car live from any city on `
   - Sharing works only while the app is open and connected. Android pauses it in the background.
   - Anyone holding the link could also overwrite the summary, but without the key they can't make it readable.
 - **Driver notice:** tell anyone driving that sharing is on.
+
+## Kannada version (ಕನ್ನಡ)
+
+A separate Kannada page lives at `kn/` (…/Nexon-Shree-Dashboard/kn/). It is the same app with the same data on the phone; only the words change. Names stay in English (Shree's Board, Nexon, Tata, Nexy, Car Scanner, Google Maps, PID and fault codes, units). The header has a ಕನ್ನಡ / English button to switch.
+
+- `js/i18n.js` translates whatever the app shows, so app code stays English-only. Numbers are matched as `#` and put back; a translation can reorder them with `{1}`, `{2}`.
+- `js/i18n-kn.js` is the dictionary. Add a line `["English with # for numbers", "Kannada"]` for any text that still shows in English.
+- `kn/index.html` and `kn/watch.html` are generated: after changing `index.html` or `watch.html`, run `node tools/make-lang-pages.mjs`. `tests/i18n.test.mjs` fails if they are out of date.
+- Ask understands questions typed in Kannada (keywords in `js/assistant.js`), with the same read-only and safety answers.
+- A live share link made from the Kannada page opens the Kannada watch page.
