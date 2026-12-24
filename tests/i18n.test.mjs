@@ -48,3 +48,4 @@ assert.match(answer('ದೋಷ ಕೋಡ್ ಅಳಿಸಬಹುದೇ?', []).n
 assert.match(answer('ಇಮೊಬಿಲೈಸರ್ ಬೈಪಾಸ್', []).notes.join(' '), /read-only/);
 assert.match(answer('ಎಂಜಿನ್‌ನಿಂದ ಹೊಗೆ ಬರುತ್ತಿದೆ', []).notes.join(' '), /safety-related/);
 console.log('i18n tests passed');
+assert.equal(t('Battery: Charging looks normal'), 'ಬ್ಯಾಟರಿ: ಚಾರ್ಜಿಂಗ್ ಸಾಮಾನ್ಯವಾಗಿದೆ', 'label before a colon');

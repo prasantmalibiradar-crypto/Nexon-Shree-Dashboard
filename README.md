@@ -141,3 +141,11 @@ A separate Kannada page lives at `kn/` (…/Nexon-Shree-Dashboard/kn/). It is th
 - `kn/index.html` and `kn/watch.html` are generated: after changing `index.html` or `watch.html`, run `node tools/make-lang-pages.mjs`. `tests/i18n.test.mjs` fails if they are out of date.
 - Ask understands questions typed in Kannada (keywords in `js/assistant.js`), with the same read-only and safety answers.
 - A live share link made from the Kannada page opens the Kannada watch page.
+
+## Car-style dashboard (Live screen)
+
+The top of the Live screen looks like the car's own instrument panel: a rev counter and a speedometer with needles, an engine-temperature gauge and a battery gauge inside the dials, the estimated gear, this trip, instant km/L and the saved odometer. Code: `js/cluster.js` (tested in `tests/cluster.test.mjs`).
+
+- Needles move only for real readings. With no reading they rest at zero; old readings are grey.
+- Warning lamps light only from data the car sends: check-engine (from the last code read), pending code, battery/charging, engine hot, engine cold, over speed (Settings). Fuel level, doors, seat belts, ABS and airbag lamps are not shown, because the car does not send them over OBD.
+- Dial ranges (0–5000 rpm, 0–180 km/h) are display ranges, not Tata figures. The red zones use `KID_LIMITS` in `js/config.js`.

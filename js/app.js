@@ -7,6 +7,7 @@ import { Poller, initForCar } from './poller.js';
 import { SUPPORTED_PIDS_MEASURED } from './profile.js';
 import { Store, telemetryCsv, toCsv } from './db.js';
 import { readHealth, explain, diffCodes } from './health.js';
+import { DIALS, SMALL, angleFor, dialSvg, lamps, LAMP_ICON } from './cluster.js';
 import { TripTracker, learnGears, gearFor, calibrate, FUEL_MODEL } from './analytics.js';
 import { analyze, answer, askCloud, QUICK, TOPICS } from './assistant.js';
 import { buildReport, reportCsv, shift, KINDS as REPORT_KINDS } from './reports.js';
@@ -229,7 +230,53 @@ function updateLiveHeader() {
     : `<button class="primary" id="b-live" ${bluetoothSupport().ok ? '' : 'disabled'}>Connect and go live</button>`);
 }
 
+// ---------- Instrument cluster (car-style dials on the Live screen) ----------
+function clusterHtml() {
+  return `<section class="cluster" id="cluster" aria-label="Instrument cluster">
+    <div class="cdial c-rpm">${dialSvg('rpm', 'temp')}</div>
+    <div class="cmid">
+      <div class="cgear"><span class="l">Gear</span> <b id="c-gear">—</b> <span class="tag calculated">Estimate</span></div>
+      <div class="clamps" id="c-lamps"></div>
+      <div class="cinfo">
+        <div><span class="l">This trip</span> <b id="c-trip">—</b> km</div>
+        <div><span class="l">Instant</span> <b id="c-kml">—</b> km/L <span class="tag calculated">Estimate</span></div>
+        <div><span class="l">Odometer (saved)</span> <b id="c-odo">—</b> km</div>
+      </div>
+    </div>
+    <div class="cdial c-speed">${dialSvg('speed', 'volt')}</div>
+    <p class="cnote">Lamps light only from readings your car sends. The car does not report fuel level, doors, seat belts, ABS or airbags to this app, so those lamps are not shown.</p>
+  </section>`;
+}
+
+function updateCluster() {
+  const box = document.getElementById('cluster');
+  if (!box) return;
+  const read = (k) => { const st = poller.ageState(k); const r = poller.latest[k]; return { v: st !== 'none' && r?.ok ? r.value : null, st }; };
+  const rpm = read('0C'), spd = read('0D'), cool = read('05');
+  const volt = poller.latest['42']?.ok ? read('42') : read('RV');
+  const needle = (sel, val, a) => { const g = box.querySelector(sel); if (!g) return; const t = `rotate(${a}deg)`; if (g.style.transform !== t) g.style.transform = t; g.classList.toggle('dim', val.st !== 'live'); };
+  needle('[data-dial="rpm"]', rpm, angleFor(rpm.v, DIALS.rpm.min, DIALS.rpm.max));
+  needle('[data-dial="speed"]', spd, angleFor(spd.v, DIALS.speed.min, DIALS.speed.max));
+  needle('[data-small="temp"]', cool, angleFor(cool.v ?? DIALS.temp.min, DIALS.temp.min, DIALS.temp.max, SMALL.a0, SMALL.a1));
+  needle('[data-small="volt"]', volt, angleFor(volt.v ?? DIALS.volt.min, DIALS.volt.min, DIALS.volt.max, SMALL.a0, SMALL.a1));
+  const txt = (el, v) => { if (el && el.textContent !== v) el.textContent = v; };
+  txt(box.querySelector('[data-dig="rpm"]'), rpm.v == null ? '—' : String(Math.round(rpm.v)));
+  txt(box.querySelector('[data-dig="speed"]'), spd.v == null ? '—' : String(Math.round(spd.v)));
+  const g = tileValue({ key: 'GEAR' });
+  txt(document.getElementById('c-gear'), g.v == null || spd.v == null || spd.v < 3 ? '—' : String(g.v));
+  txt(document.getElementById('c-trip'), tracker ? tracker.t.distanceKm.toFixed(1) : '—');
+  const k = tracker?.instKmL;
+  txt(document.getElementById('c-kml'), k == null ? '—' : k === Infinity ? '∞' : k > 99 ? '99+' : k.toFixed(1));
+  txt(document.getElementById('c-odo'), settings.odometerKm ? Math.round(settings.odometerKm).toLocaleString('en-IN') : '—');
+  const live = (x) => (x.st === 'live' ? x.v : null);
+  const ls = lamps({ rpm: live(rpm), speed: live(spd), coolant: live(cool), volt: live(volt), mil: health ? !!health.mil : null, pending: health?.pending?.length || 0, overspeedKmh: settings.overspeedKmh || 100 });
+  const html = ls.map((l) => `<span class="lamp ${l.state}" title="${esc(l.why)}" aria-label="${esc(l.label)}: ${esc(l.why)}">${LAMP_ICON[l.id] || ''}<span>${esc(l.label)}</span></span>`).join('');
+  const lb = document.getElementById('c-lamps');
+  if (lb && lb.dataset.h !== html) { lb.innerHTML = html; lb.dataset.h = html; }
+}
+
 function updateTiles() {
+  updateCluster();
   const now = Date.now();
   for (const t of TILES) {
     const el = document.getElementById('t-' + t.key);
@@ -658,6 +705,7 @@ const views = {
     return `
       ${pucBanner()}
       <div class="livebar"><div id="livestate"></div><div id="livebtns" class="btns"></div></div>
+      ${clusterHtml()}
       <div class="tiles">
         ${TILES.filter((t) => t.key === 'BOOST' ? supported().includes('0B') && supported().includes('33') : ['RV', 'GEAR', 'KML', 'TRIPKM', 'TRIPFUEL'].includes(t.key) || supported().includes(t.key)).map((t) => `
           <div class="tile ${t.big ? 'big' : ''}" id="t-${t.key}" data-state="none">

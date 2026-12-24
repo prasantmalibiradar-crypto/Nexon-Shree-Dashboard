@@ -273,3 +273,44 @@ body.kidsmode .top { background: #fff; box-shadow: 0 2px 10px rgba(29,43,79,.10)
 body.kidsmode #langlink { display: none; }
 html[lang="kn"] body { font-family: 'Noto Sans Kannada', 'Atkinson Hyperlegible', system-ui, sans-serif; line-height: 1.55; }
 html[lang="kn"] .tabs a { font-size: 13px; padding: 0 2px; white-space: nowrap; }
+
+/* Instrument cluster on the Live screen: dark like a real car's, so it reads at a glance. */
+.cluster { --c-bg: #0d1620; --c-face: #121e2b; --c-ink: #f2f6fa; --c-dim: #8fa3b6; --c-needle: #ff5a36; --c-warn: #ff7a59; --c-amber: #ffb020;
+  display: grid; grid-template-columns: 1fr 1fr; grid-template-areas: "rpm speed" "mid mid" "note note"; gap: 6px 10px;
+  background: radial-gradient(ellipse at 50% 0%, #1b2a3a, var(--c-bg) 70%); color: var(--c-ink); border-radius: 22px; padding: 12px 10px 10px; margin: 10px 0 12px;
+  box-shadow: inset 0 0 0 2px #26384a, 0 4px 14px rgba(0,0,0,.18); }
+.cluster .c-rpm { grid-area: rpm; } .cluster .c-speed { grid-area: speed; } .cluster .cmid { grid-area: mid; } .cluster .cnote { grid-area: note; }
+.cluster .dial { width: 100%; height: auto; display: block; }
+.dial .bezel { fill: #0a1118; stroke: #3a4f63; stroke-width: 2; }
+.dial .face { fill: var(--c-face); }
+.dial .tk { stroke: var(--c-dim); stroke-width: 1.2; } .dial .tk.mj { stroke: var(--c-ink); stroke-width: 2.4; } .dial .tk.wr { stroke: var(--c-warn); }
+.dial .num { fill: var(--c-ink); font: 700 13px 'Atkinson Hyperlegible', system-ui, sans-serif; text-anchor: middle; dominant-baseline: middle; } .dial .num.wr { fill: var(--c-warn); }
+.dial .warnarc { fill: none; stroke: var(--c-warn); stroke-width: 5; opacity: .85; }
+.dial .unit { fill: var(--c-dim); font: 600 9px system-ui, sans-serif; text-anchor: middle; }
+.dial .sarc { fill: none; stroke: #5d7387; stroke-width: 4; } .dial .sarc.hot { stroke: var(--c-warn); }
+.dial .send { fill: var(--c-dim); font: 700 8px system-ui, sans-serif; text-anchor: middle; dominant-baseline: middle; }
+.dial .slabel { fill: var(--c-dim); font: 600 8px system-ui, sans-serif; text-anchor: middle; }
+.dial .needle path { fill: var(--c-needle); filter: drop-shadow(0 0 2px rgba(255,90,54,.7)); }
+.dial .sneedle path { fill: var(--c-amber); }
+.dial .needle, .dial .sneedle { transition: transform .9s cubic-bezier(.3,.7,.3,1); }
+.dial .needle.dim path { fill: #6b7b8a; filter: none; } .dial .sneedle.dim path { fill: #6b7b8a; }
+.dial .hub { fill: #1f2f3f; stroke: #8fa3b6; stroke-width: 1.5; }
+.dial .dig { fill: var(--c-ink); font: 700 22px 'Atkinson Hyperlegible', system-ui, sans-serif; text-anchor: middle; font-variant-numeric: tabular-nums; }
+.cluster .cmid { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.cluster .l { color: var(--c-dim); font-size: 13px; }
+.cluster .cgear b { font-size: 40px; line-height: 1; font-variant-numeric: tabular-nums; }
+.cluster .tag.calculated { background: transparent; color: var(--c-dim); border-color: #3a4f63; }
+.cluster .cinfo { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 18px; font-size: 15px; }
+.cluster .cinfo b { font-size: 18px; font-variant-numeric: tabular-nums; }
+.clamps { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.lamp { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px 4px 6px; border-radius: 999px; border: 1px solid #2c3e50; color: #4d6175; font-size: 12px; font-weight: 700; }
+.lamp svg { width: 26px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.lamp.unknown { border-style: dashed; }
+.lamp.on { color: var(--c-amber); border-color: var(--c-amber); background: rgba(255,176,32,.12); }
+.lamp.on.temp, .lamp.on.batt, .lamp.on.mil, .lamp.on.over { color: var(--c-warn); border-color: var(--c-warn); background: rgba(255,122,89,.14); }
+.lamp.on.cold { color: #6cc4ff; border-color: #6cc4ff; background: rgba(108,196,255,.12); }
+.cluster .cnote { color: var(--c-dim); font-size: 12px; margin: 2px 4px 0; text-align: center; }
+@media (min-width: 720px), (orientation: landscape) {
+  .cluster { grid-template-columns: 1fr minmax(170px, .8fr) 1fr; grid-template-areas: "rpm mid speed" "note note note"; align-items: center; }
+}
+@media (prefers-reduced-motion: reduce) { .dial .needle, .dial .sneedle { transition: none; } }

@@ -40,7 +40,8 @@ export function makeTranslator(pairs, words = {}) {
 
   const exact = (s) => {
     const { t, nums } = template(s);
-    const tr = map.get(t);
+    let tr = map.get(t);
+    if (tr == null && /:$/.test(t)) { const b = map.get(t.slice(0, -1)); if (b != null) tr = b + ':'; }
     return tr == null ? null : fill(tr, nums);
   };
 
